@@ -46,7 +46,7 @@ final class VenueBoundsTests: XCTestCase {
 
     private static let pinned: [Pinned] = [
         Pinned(venueId: "nibiru", minLat: 43.945, maxLat: 43.985, minLon: 28.61, maxLon: 28.665),
-        Pinned(venueId: "halo", minLat: 44.47052, maxLat: 44.47988, minLon: 26.062339, maxLon: 26.075661),
+        Pinned(venueId: "halo", minLat: 44.472118, maxLat: 44.481478, minLon: 26.056182, maxLon: 26.069504),
         Pinned(venueId: "beach_please", minLat: 43.960176, maxLat: 43.964269, minLon: 28.645732, maxLon: 28.650384),
     ]
 
@@ -150,12 +150,12 @@ final class VenueBoundsTests: XCTestCase {
     // MARK: - Admission: Nibiru OR Sala Halo, never the street between them
 
     func testInBoundsAcceptsBothVenues() {
-        // Nibiru center 43.964269/28.642998, Sala Halo center 44.4752/26.069 (E6 on the wire grid).
+        // Nibiru center 43.964269/28.642998, Sala Halo center 44.476798/26.062843 (E6 on the wire grid).
         XCTAssertTrue(IssueReportRules.inBounds(latE6: 43_964_269, lonE6: 28_642_998))
-        XCTAssertTrue(IssueReportRules.inBounds(latE6: 44_475_200, lonE6: 26_069_000))
+        XCTAssertTrue(IssueReportRules.inBounds(latE6: 44_476_798, lonE6: 26_062_843))
         // Corners are inclusive (same as core `inAnyVenueBounds`).
         XCTAssertTrue(IssueReportRules.inBounds(latE6: 43_945_000, lonE6: 28_610_000))
-        XCTAssertTrue(IssueReportRules.inBounds(latE6: 44_479_880, lonE6: 26_075_661))
+        XCTAssertTrue(IssueReportRules.inBounds(latE6: 44_481_478, lonE6: 26_069_504))
     }
 
     func testInBoundsRejectsOutside() {
@@ -166,8 +166,8 @@ final class VenueBoundsTests: XCTestCase {
         XCTAssertFalse(IssueReportRules.inBounds(latE6: 43_985_001, lonE6: 28_642_998))
         XCTAssertFalse(IssueReportRules.inBounds(latE6: 43_964_269, lonE6: 28_609_999))
         XCTAssertFalse(IssueReportRules.inBounds(latE6: 43_964_269, lonE6: 28_665_001))
-        XCTAssertFalse(IssueReportRules.inBounds(latE6: 44_470_519, lonE6: 26_069_000))
-        XCTAssertFalse(IssueReportRules.inBounds(latE6: 44_479_881, lonE6: 26_069_000))
+        XCTAssertFalse(IssueReportRules.inBounds(latE6: 44_472_117, lonE6: 26_062_843))
+        XCTAssertFalse(IssueReportRules.inBounds(latE6: 44_481_479, lonE6: 26_062_843))
         // Nothing (0, 0) — a fix that never arrived must not pass admission.
         XCTAssertFalse(IssueReportRules.inBounds(latE6: 0, lonE6: 0))
     }

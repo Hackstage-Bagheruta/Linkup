@@ -50,6 +50,36 @@ export function discoverGenerators(root = REPO) {
   return out.sort();
 }
 
+/**
+ * `core/<domain>/traces/*.json` files that no generator claims.
+ *
+ * Discovery only sees what a `gen_*.mjs` owns, so a vectors file with no generator is invisible by
+ * construction: `--check` cannot run it, and the drift guard certifies everything except it. That was true of
+ * `core/radar/traces/indoor_fix_vectors.json` until 2722e9a4 gave it one, and it is the reason this check
+ * exists. "Claims" means the generator's own source names the file, which is the only mechanical relation the
+ * two have; anything else is a convention nobody can enforce.
+ *
+ * @param {string} [root] repo root, for tests
+ * @returns {string[]} repo-relative paths, sorted, e.g. `core/radar/traces/orphan_vectors.json`
+ */
+export function unclaimedVectorFiles(root = REPO) {
+  const generators = discoverGenerators(root);
+  const sources = new Map(generators.map((g) => [g, fs.readFileSync(path.join(root, g), 'utf8')]));
+  const out = [];
+  const coreDir = path.join(root, 'core');
+  for (const domain of fs.readdirSync(coreDir, { withFileTypes: true })) {
+    if (!domain.isDirectory()) continue;
+    const traces = path.join(coreDir, domain.name, 'traces');
+    if (!fs.existsSync(traces)) continue;
+    for (const file of fs.readdirSync(traces, { withFileTypes: true })) {
+      if (!file.isFile() || !file.name.endsWith('.json')) continue;
+      const claimed = generators.some((g) => sources.get(g).includes(file.name));
+      if (!claimed) out.push(`core/${domain.name}/traces/${file.name}`);
+    }
+  }
+  return out.sort();
+}
+
 export function runCheck(relativePath, root) {
   const result = spawnSync(process.execPath, [path.join(root, relativePath), '--check'], {
     cwd: root,
@@ -82,9 +112,27 @@ function main() {
     }
   }
 
+  // A traces file no generator claims cannot be checked at all: name it, and say who should claim it.
+  const unclaimed = unclaimedVectorFiles(root);
+  if (unclaimed.length > 0) {
+    console.error(`${unclaimed.length} vectors file(s) that no core/<domain>/gen_*.mjs claims:`);
+    for (const file of unclaimed) {
+      const domain = file.split('/')[1];
+      const stem = path.basename(file).replace(/\.json$/, '').replace(/_vectors$/, '');
+      console.error(`  ${file}`);
+      console.error(`    no generator names this file, so --check never runs it. Add core/${domain}/gen_${stem}.mjs`);
+      console.error(`    (or move it out of traces/ if it is fixture data, not generated vectors).`);
+    }
+    process.exitCode = 1;
+  }
+
   console.log('');
-  if (failures.length === 0) {
+  if (failures.length === 0 && unclaimed.length === 0) {
     console.log(`${generators.length}/${generators.length} generators reproduce their committed vectors`);
+    return;
+  }
+  if (failures.length === 0) {
+    console.log(`${generators.length}/${generators.length} generators reproduce, but ${unclaimed.length} vectors file(s) are unclaimed (above).`);
     return;
   }
   console.log(`${generators.length - failures.length}/${generators.length} generators OK, ${failures.length} dirty:`);

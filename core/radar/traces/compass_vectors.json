@@ -1,0 +1,2311 @@
+{
+  "spec": "docs/spec/FIND-COMPASS.md (task 877f0fd0, user decision 2026-12-13 method 2)",
+  "generator": "node core/radar/gen_compass.mjs",
+  "float_tolerance": 0.000001,
+  "constants": {
+    "arrowEnterTicks": 2,
+    "arrowExitSec": 5,
+    "maxHeadingAccuracyDeg": 45
+  },
+  "cases": [
+    {
+      "id": "arrow_second_tick_far_and_accurate",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 90,
+          "bearingKnown": true,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 8,
+          "label": "40 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 90
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 90,
+        "label": "40 m",
+        "precisionM": 8,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 2,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 90
+        }
+      }
+    },
+    {
+      "id": "arrow_far_45m_halo8",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 45,
+          "bearingKnown": true,
+          "distanceM": 45,
+          "trueDistanceM": 40,
+          "haloM": 8,
+          "label": "45 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 45,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "arrow",
+          "knownStreak": 4,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 45
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 0,
+        "label": "45 m",
+        "precisionM": 8,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 5,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 45
+        }
+      }
+    },
+    {
+      "id": "first_tick_still_look_around",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 90,
+          "bearingKnown": true,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 8,
+          "label": "40 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "40 m",
+        "precisionM": 8,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 90
+        }
+      }
+    },
+    {
+      "id": "close_bearing_unknown_look_around",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 90,
+          "bearingKnown": false,
+          "distanceM": 0,
+          "trueDistanceM": 12,
+          "haloM": 14,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "close by",
+        "precisionM": 14,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "poor_own_accuracy_no_arrow",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 120,
+          "bearingKnown": false,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 25,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 24
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 120,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "close by",
+        "precisionM": 25,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "poor_peer_accuracy_no_arrow",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 200,
+          "bearingKnown": false,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 23,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 22
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "close by",
+        "precisionM": 23,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "compass_exactly_45_deg_usable",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 270,
+          "bearingKnown": true,
+          "distanceM": 60,
+          "trueDistanceM": 40,
+          "haloM": 10,
+          "label": "60 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 180,
+        "headingAccuracyDeg": 45,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 270
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 90,
+        "label": "60 m",
+        "precisionM": 10,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 2,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 270
+        }
+      }
+    },
+    {
+      "id": "compass_46_deg_not_usable",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 270,
+          "bearingKnown": true,
+          "distanceM": 60,
+          "trueDistanceM": 40,
+          "haloM": 10,
+          "label": "60 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 180,
+        "headingAccuracyDeg": 46,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 270
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "60 m",
+        "precisionM": 10,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "compass_accuracy_unknown_counts_usable",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 10,
+          "bearingKnown": true,
+          "distanceM": 80,
+          "trueDistanceM": 40,
+          "haloM": 9,
+          "label": "80 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": null,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 10
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 10,
+        "label": "80 m",
+        "precisionM": 9,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 2,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 10
+        }
+      }
+    },
+    {
+      "id": "heading_missing_no_arrow",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 10,
+          "bearingKnown": true,
+          "distanceM": 80,
+          "trueDistanceM": 40,
+          "haloM": 9,
+          "label": "40 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": null,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 10
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "40 m",
+        "precisionM": 9,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "hold_arrow_through_one_bad_tick",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 90,
+          "bearingKnown": false,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 8,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1002,
+        "prevState": {
+          "mode": "arrow",
+          "knownStreak": 5,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 90
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 90,
+        "label": "close by",
+        "precisionM": 8,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 0,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 90
+        }
+      }
+    },
+    {
+      "id": "hold_boundary_exactly_5s_still_arrow",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 90,
+          "bearingKnown": false,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 8,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1005,
+        "prevState": {
+          "mode": "arrow",
+          "knownStreak": 5,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 133
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 133,
+        "label": "close by",
+        "precisionM": 8,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 0,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 133
+        }
+      }
+    },
+    {
+      "id": "hold_expires_after_5s_look_around",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 90,
+          "bearingKnown": false,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 8,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1006,
+        "prevState": {
+          "mode": "arrow",
+          "knownStreak": 5,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 133
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "close by",
+        "precisionM": 8,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "hold_heading_turned_90_deg_from_last_known",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 90,
+          "bearingKnown": false,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 8,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 90,
+        "headingAccuracyDeg": 10,
+        "now": 1002,
+        "prevState": {
+          "mode": "arrow",
+          "knownStreak": 5,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 90
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 0,
+        "label": "close by",
+        "precisionM": 8,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 0,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 90
+        }
+      }
+    },
+    {
+      "id": "hold_heading_turned_180_wraps_not_negative",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 10,
+          "bearingKnown": false,
+          "distanceM": 40,
+          "trueDistanceM": 40,
+          "haloM": 8,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 180,
+        "headingAccuracyDeg": 10,
+        "now": 1002,
+        "prevState": {
+          "mode": "arrow",
+          "knownStreak": 5,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 10
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 190,
+        "label": "close by",
+        "precisionM": 8,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 0,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 10
+        }
+      }
+    },
+    {
+      "id": "no_plot_no_data",
+      "input": {
+        "plot": null,
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "no_data",
+        "arrowDeg": null,
+        "label": null,
+        "precisionM": null,
+        "state": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "list_without_distance_no_data",
+      "input": {
+        "plot": {
+          "kind": "list",
+          "source": "rssi",
+          "distanceM": null,
+          "label": "Nearby, no direction"
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "no_data",
+        "arrowDeg": null,
+        "label": "Nearby, no direction",
+        "precisionM": null,
+        "state": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "list_with_distance_look_around",
+      "input": {
+        "plot": {
+          "kind": "list",
+          "source": "rssi",
+          "distanceM": 25,
+          "label": "Nearby, no direction (~25 m)"
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "arrow",
+          "knownStreak": 3,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 45
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "Nearby, no direction (~25 m)",
+        "precisionM": null,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "close_point_precision_is_halo",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 90,
+          "bearingKnown": false,
+          "distanceM": 40,
+          "trueDistanceM": 20,
+          "haloM": 25,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "close by",
+        "precisionM": 25,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "exact_point_precision_is_halo",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 0,
+          "bearingKnown": true,
+          "distanceM": 55,
+          "trueDistanceM": 55,
+          "haloM": 11,
+          "label": "55 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 350,
+        "headingAccuracyDeg": 5,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 350
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 10,
+        "label": "55 m",
+        "precisionM": 11,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 2,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 0
+        }
+      }
+    },
+    {
+      "id": "arrow_wraps_350_minus_10",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 350,
+          "bearingKnown": true,
+          "distanceM": 70,
+          "trueDistanceM": 40,
+          "haloM": 9,
+          "label": "40 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 10,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 350
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 340,
+        "label": "40 m",
+        "precisionM": 9,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 2,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 350
+        }
+      }
+    },
+    {
+      "id": "arrow_wraps_10_minus_350",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 10,
+          "bearingKnown": true,
+          "distanceM": 70,
+          "trueDistanceM": 40,
+          "haloM": 9,
+          "label": "40 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476798,
+            "lon": 26.062843,
+            "accuracyM": 6
+          },
+          "peer": {
+            "lat": 44.47715,
+            "lon": 26.062843,
+            "accuracyM": 6
+          }
+        },
+        "headingDeg": 350,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 10
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 20,
+        "label": "40 m",
+        "precisionM": 9,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 2,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 10
+        }
+      }
+    },
+    {
+      "id": "r6_far_accurate_plot_gives_arrow",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 0,
+          "bearingKnown": true,
+          "distanceM": 59.93258712438222,
+          "trueDistanceM": 59.93258712438222,
+          "haloM": 8.48528137423857,
+          "label": "60 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476797999999995,
+            "lon": 26.062843,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          },
+          "peer": {
+            "lat": 44.47733698670499,
+            "lon": 26.062843,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "look_around",
+          "knownStreak": 1,
+          "lastKnownAt": 999,
+          "lastBearingDeg": 0
+        }
+      },
+      "expected": {
+        "mode": "arrow",
+        "arrowDeg": 0,
+        "label": "60 m",
+        "precisionM": 8.48528137423857,
+        "state": {
+          "mode": "arrow",
+          "knownStreak": 2,
+          "lastKnownAt": 1000,
+          "lastBearingDeg": 0
+        }
+      }
+    },
+    {
+      "id": "r6_close_plot_is_look_around",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 0,
+          "bearingKnown": false,
+          "distanceM": 5.993258713386327,
+          "trueDistanceM": 5.993258713386327,
+          "haloM": 8.48528137423857,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476797999999995,
+            "lon": 26.062843,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          },
+          "peer": {
+            "lat": 44.4768518986705,
+            "lon": 26.062843,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "close by",
+        "precisionM": 8.48528137423857,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "r6_rssi_override_plot_is_look_around",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 0,
+          "bearingKnown": false,
+          "distanceM": 0,
+          "trueDistanceM": 149.83146781095556,
+          "haloM": 8.48528137423857,
+          "label": "close by",
+          "labelKind": "close",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": true,
+          "own": {
+            "lat": 44.476797999999995,
+            "lon": 26.062843,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          },
+          "peer": {
+            "lat": 44.478145466762484,
+            "lon": 26.062843,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "close by",
+        "precisionM": 8.48528137423857,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "r6_bad_compass_plot_is_look_around",
+      "input": {
+        "plot": {
+          "kind": "point",
+          "source": "gps",
+          "bearingDeg": 0,
+          "bearingKnown": false,
+          "distanceM": 59.93258712438222,
+          "trueDistanceM": 59.93258712438222,
+          "haloM": 8.48528137423857,
+          "label": "60 m",
+          "labelKind": "exact",
+          "clamped": false,
+          "rangeM": null,
+          "rssiOverride": false,
+          "own": {
+            "lat": 44.476797999999995,
+            "lon": 26.062843,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          },
+          "peer": {
+            "lat": 44.47733698670499,
+            "lon": 26.062843,
+            "accuracyM": 6,
+            "samples": 1,
+            "reset": false
+          }
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 90,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "60 m",
+        "precisionM": 8.48528137423857,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    },
+    {
+      "id": "r6_no_peer_fix_is_list",
+      "input": {
+        "plot": {
+          "kind": "list",
+          "source": "rssi",
+          "distanceM": 30,
+          "label": "Nearby, no direction (~30 m)"
+        },
+        "headingDeg": 0,
+        "headingAccuracyDeg": 10,
+        "now": 1000,
+        "prevState": {
+          "mode": "no_data",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      },
+      "expected": {
+        "mode": "look_around",
+        "arrowDeg": null,
+        "label": "Nearby, no direction (~30 m)",
+        "precisionM": null,
+        "state": {
+          "mode": "look_around",
+          "knownStreak": 0,
+          "lastKnownAt": null,
+          "lastBearingDeg": null
+        }
+      }
+    }
+  ],
+  "sequences": [
+    {
+      "id": "enter_after_two_good_ticks_then_exit_after_five_seconds",
+      "ticks": [
+        {
+          "tick": 0,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1000
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 1,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1001
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 90,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 2,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1002
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 90,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 4,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1004
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 90,
+            "label": "close by",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 8,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1008
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "close by",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 9,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1009
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "close by",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 10,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1010
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 11,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1011
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 90,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "boundary_flicker_does_not_flip_every_tick",
+      "ticks": [
+        {
+          "tick": 0,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 180,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1000
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 1,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 180,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1001
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 180,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 2,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 180,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1002
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 180,
+            "label": "close by",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 3,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 180,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1003
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 180,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 4,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 180,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1004
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 180,
+            "label": "close by",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 5,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 180,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1005
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 180,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 6,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 180,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1006
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 180,
+            "label": "close by",
+            "precisionM": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "hold_follows_the_turned_heading",
+      "ticks": [
+        {
+          "tick": 0,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1000
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 1,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1001
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 90,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 2,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 90,
+            "headingAccuracyDeg": 10,
+            "now": 1002
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 0,
+            "label": "close by",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 3,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 180,
+            "headingAccuracyDeg": 10,
+            "now": 1003
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 270,
+            "label": "close by",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 7,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 90,
+              "bearingKnown": false,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "close by",
+              "labelKind": "close",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 270,
+            "headingAccuracyDeg": 10,
+            "now": 1007
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "close by",
+            "precisionM": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "compass_degrading_mid_find",
+      "ticks": [
+        {
+          "tick": 0,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 45,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1000
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 1,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 45,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1001
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 45,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 2,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 45,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 60,
+            "now": 1002
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 6,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 45,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 60,
+            "now": 1006
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 7,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 45,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1007
+          },
+          "expected": {
+            "mode": "look_around",
+            "arrowDeg": null,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        },
+        {
+          "tick": 8,
+          "input": {
+            "plot": {
+              "kind": "point",
+              "source": "gps",
+              "bearingDeg": 45,
+              "bearingKnown": true,
+              "distanceM": 40,
+              "trueDistanceM": 40,
+              "haloM": 8,
+              "label": "40 m",
+              "labelKind": "exact",
+              "clamped": false,
+              "rangeM": null,
+              "rssiOverride": false,
+              "own": {
+                "lat": 44.476798,
+                "lon": 26.062843,
+                "accuracyM": 6
+              },
+              "peer": {
+                "lat": 44.47715,
+                "lon": 26.062843,
+                "accuracyM": 6
+              }
+            },
+            "headingDeg": 0,
+            "headingAccuracyDeg": 10,
+            "now": 1008
+          },
+          "expected": {
+            "mode": "arrow",
+            "arrowDeg": 45,
+            "label": "40 m",
+            "precisionM": 8
+          }
+        }
+      ]
+    }
+  ]
+}

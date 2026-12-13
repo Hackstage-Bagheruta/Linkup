@@ -1,0 +1,2565 @@
+{
+  "schema": "linkup-radar-walk-vectors-v1",
+  "task": "RADAR-WALK-1 (F8) 8f2993c9",
+  "generator": "node core/radar/gen_walk.mjs",
+  "float_tolerance": 0.0001,
+  "constants": {
+    "earthRadiusM": 6371000,
+    "stepLengthM": 0.7,
+    "cadenceRefStepsPerMin": 100,
+    "stepLengthPerCadenceM": 0.004,
+    "minStepLengthM": 0.45,
+    "maxStepLengthM": 0.95,
+    "defaultCadenceStepsPerMin": 100,
+    "headingSmoothingSteps": 3,
+    "minStepsForTrack": 4,
+    "apertureOpenM": 8.5,
+    "apertureCloseM": 6.5,
+    "minAccM": 3,
+    "accGrowthPerM": 0.12,
+    "maxAccM": 25,
+    "noHeadingAccM": 25,
+    "maxGpsAccM": 10
+  },
+  "reasons": {
+    "ok": "ok",
+    "noStepSource": "no_step_source",
+    "tooFewSteps": "too_few_steps",
+    "noStartPosition": "no_start_position",
+    "noHeading": "no_heading",
+    "belowAperture": "below_aperture"
+  },
+  "rssi_est_contract": {
+    "minTrackApertureM": 8,
+    "minWalkSamples": 6,
+    "apertureOpenM": 8.5,
+    "apertureCloseM": 6.5
+  },
+  "step_length": [
+    {
+      "cadenceStepsPerMin": 40,
+      "stepLengthM": 0.46
+    },
+    {
+      "cadenceStepsPerMin": 45,
+      "stepLengthM": 0.48
+    },
+    {
+      "cadenceStepsPerMin": 50,
+      "stepLengthM": 0.5
+    },
+    {
+      "cadenceStepsPerMin": 55,
+      "stepLengthM": 0.52
+    },
+    {
+      "cadenceStepsPerMin": 60,
+      "stepLengthM": 0.54
+    },
+    {
+      "cadenceStepsPerMin": 65,
+      "stepLengthM": 0.56
+    },
+    {
+      "cadenceStepsPerMin": 70,
+      "stepLengthM": 0.58
+    },
+    {
+      "cadenceStepsPerMin": 75,
+      "stepLengthM": 0.6
+    },
+    {
+      "cadenceStepsPerMin": 80,
+      "stepLengthM": 0.62
+    },
+    {
+      "cadenceStepsPerMin": 85,
+      "stepLengthM": 0.64
+    },
+    {
+      "cadenceStepsPerMin": 90,
+      "stepLengthM": 0.66
+    },
+    {
+      "cadenceStepsPerMin": 95,
+      "stepLengthM": 0.68
+    },
+    {
+      "cadenceStepsPerMin": 100,
+      "stepLengthM": 0.7
+    },
+    {
+      "cadenceStepsPerMin": 105,
+      "stepLengthM": 0.72
+    },
+    {
+      "cadenceStepsPerMin": 110,
+      "stepLengthM": 0.74
+    },
+    {
+      "cadenceStepsPerMin": 115,
+      "stepLengthM": 0.76
+    },
+    {
+      "cadenceStepsPerMin": 120,
+      "stepLengthM": 0.78
+    },
+    {
+      "cadenceStepsPerMin": 125,
+      "stepLengthM": 0.8
+    },
+    {
+      "cadenceStepsPerMin": 130,
+      "stepLengthM": 0.82
+    },
+    {
+      "cadenceStepsPerMin": 135,
+      "stepLengthM": 0.84
+    },
+    {
+      "cadenceStepsPerMin": 140,
+      "stepLengthM": 0.86
+    },
+    {
+      "cadenceStepsPerMin": 145,
+      "stepLengthM": 0.88
+    },
+    {
+      "cadenceStepsPerMin": 150,
+      "stepLengthM": 0.9
+    },
+    {
+      "cadenceStepsPerMin": 0,
+      "stepLengthM": 0.7
+    },
+    {
+      "cadenceStepsPerMin": 400,
+      "stepLengthM": 0.95
+    }
+  ],
+  "tracks": [
+    {
+      "id": "walk_straight_8m",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 1.729,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 359.834,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 7.706,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 358.258,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 1.6,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 356.907,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.3,
+          "headingDeg": 354.617,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.85,
+          "headingDeg": 348.313,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.4,
+          "headingDeg": 358.033,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.95,
+          "headingDeg": 347.892,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.5,
+          "headingDeg": 357.844,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 7.4266,
+      "trueEnd": {
+        "lat": 43.9245668,
+        "lon": 28.6365
+      },
+      "trueBearingDeg": 0,
+      "expected": {
+        "lengthM": 7.7,
+        "lengthErrorM": 0.2734,
+        "apertureM": 6.9823,
+        "bearingDeg": 358.1481,
+        "bearingErrorDeg": 1.8519,
+        "endErrorM": 0.3516,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "walk_straight_8m_east",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 84.331,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 90.293,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 93.143,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 84.307,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 91.021,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 100.949,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.3,
+          "headingDeg": 94.265,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.85,
+          "headingDeg": 80.685,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.4,
+          "headingDeg": 105.187,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.95,
+          "headingDeg": 87.146,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.5,
+          "headingDeg": 92.621,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 7.7191,
+      "trueEnd": {
+        "lat": 43.9245,
+        "lon": 28.6365964
+      },
+      "trueBearingDeg": 90,
+      "expected": {
+        "lengthM": 7.7,
+        "lengthErrorM": 0.0191,
+        "apertureM": 6.9932,
+        "bearingDeg": 90.7692,
+        "bearingErrorDeg": 0.7692,
+        "endErrorM": 0.1083,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "walk_straight_20m_nw",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 321.753,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 304.406,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 314.977,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 313.241,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 319.672,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 323.818,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.3,
+          "headingDeg": 308.533,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.85,
+          "headingDeg": 310.729,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.4,
+          "headingDeg": 319.256,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.95,
+          "headingDeg": 295.648,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.5,
+          "headingDeg": 313.61,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.05,
+          "headingDeg": 316.028,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.6,
+          "headingDeg": 318.434,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.15,
+          "headingDeg": 320.248,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.7,
+          "headingDeg": 315.951,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100008.25,
+          "headingDeg": 330.373,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100008.8,
+          "headingDeg": 311.439,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100009.35,
+          "headingDeg": 318.03,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100009.9,
+          "headingDeg": 313.184,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100010.45,
+          "headingDeg": 323.195,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100011,
+          "headingDeg": 312.132,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100011.55,
+          "headingDeg": 324.825,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100012.1,
+          "headingDeg": 310.645,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100012.65,
+          "headingDeg": 312.25,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100013.2,
+          "headingDeg": 315.333,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100013.75,
+          "headingDeg": 319.824,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100014.3,
+          "headingDeg": 318.664,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100014.85,
+          "headingDeg": 311.053,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 19.6808,
+      "trueEnd": {
+        "lat": 43.9246252,
+        "lon": 28.6363262
+      },
+      "trueBearingDeg": 315,
+      "expected": {
+        "lengthM": 19.6,
+        "lengthErrorM": 0.0808,
+        "apertureM": 18.8653,
+        "bearingDeg": 315.8063,
+        "bearingErrorDeg": 0.8063,
+        "endErrorM": 0.3018,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": true
+      }
+    },
+    {
+      "id": "walk_straight_4m_too_short",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 43.862,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 48.986,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 47.875,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 48.029,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 37.632,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 35.642,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 3.9683,
+      "trueEnd": {
+        "lat": 43.9245252,
+        "lon": 28.636535
+      },
+      "trueBearingDeg": 45,
+      "expected": {
+        "lengthM": 4.2,
+        "lengthErrorM": 0.2317,
+        "apertureM": 3.496,
+        "bearingDeg": 45.0732,
+        "bearingErrorDeg": 0.0732,
+        "endErrorM": 0.2324,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "walk_straight_10m_opens_gate",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 144.051,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 133.539,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 135.899,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 139.038,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 130.427,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 134.272,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.3,
+          "headingDeg": 133.74,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.85,
+          "headingDeg": 131.1,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.4,
+          "headingDeg": 131.729,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.95,
+          "headingDeg": 132.985,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.5,
+          "headingDeg": 136.74,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.05,
+          "headingDeg": 140.526,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.6,
+          "headingDeg": 128.311,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.15,
+          "headingDeg": 150.248,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 9.8988,
+      "trueEnd": {
+        "lat": 43.9244371,
+        "lon": 28.6365874
+      },
+      "trueBearingDeg": 135,
+      "expected": {
+        "lengthM": 9.8,
+        "lengthErrorM": 0.0988,
+        "apertureM": 9.0919,
+        "bearingDeg": 135.8536,
+        "bearingErrorDeg": 0.8536,
+        "endErrorM": 0.187,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": true
+      }
+    },
+    {
+      "id": "walk_l_turn_15m",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 91.51,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 85.108,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 80.339,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 99.953,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 87.923,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 98.165,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.3,
+          "headingDeg": 86.602,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.85,
+          "headingDeg": 93.126,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.4,
+          "headingDeg": 86.473,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.95,
+          "headingDeg": 84.204,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.5,
+          "headingDeg": 90.597,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.05,
+          "headingDeg": 94.837,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.6,
+          "headingDeg": 91.34,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.15,
+          "headingDeg": 79.271,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.7,
+          "headingDeg": 6.755,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100008.25,
+          "headingDeg": 356.203,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100008.8,
+          "headingDeg": 357.461,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100009.35,
+          "headingDeg": 359.411,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100009.9,
+          "headingDeg": 359.615,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100010.45,
+          "headingDeg": 4.306,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100011,
+          "headingDeg": 351.473,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 14.431,
+      "trueEnd": {
+        "lat": 43.9245422,
+        "lon": 28.6366216
+      },
+      "trueBearingDeg": 64.2755,
+      "expected": {
+        "lengthM": 14.7,
+        "lengthErrorM": 0.269,
+        "apertureM": 10.9402,
+        "bearingDeg": 67.0624,
+        "bearingErrorDeg": 2.7869,
+        "endErrorM": 0.9375,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": true
+      }
+    },
+    {
+      "id": "walk_arc_12m",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 357.353,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 354.145,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 7.904,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 2.014,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 355.314,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 47.664,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.3,
+          "headingDeg": 44.461,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.85,
+          "headingDeg": 47.657,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.4,
+          "headingDeg": 46.17,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.95,
+          "headingDeg": 38.489,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.5,
+          "headingDeg": 85.916,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.05,
+          "headingDeg": 97.011,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.6,
+          "headingDeg": 89.536,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.15,
+          "headingDeg": 82.339,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.7,
+          "headingDeg": 81.202,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100008.25,
+          "headingDeg": 142.791,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100008.8,
+          "headingDeg": 132.996,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100009.35,
+          "headingDeg": 130.626,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 12.6103,
+      "trueEnd": {
+        "lat": 43.9245397,
+        "lon": 28.636594
+      },
+      "trueBearingDeg": 59.6394,
+      "expected": {
+        "lengthM": 12.6,
+        "lengthErrorM": 0.0103,
+        "apertureM": 8.8433,
+        "bearingDeg": 50.2894,
+        "bearingErrorDeg": 9.35,
+        "endErrorM": 1.5503,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": true
+      }
+    },
+    {
+      "id": "walk_cadence_varies",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 182.689,
+          "cadenceStepsPerMin": 70
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 190.234,
+          "cadenceStepsPerMin": 73
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 174.47,
+          "cadenceStepsPerMin": 76
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 180.45,
+          "cadenceStepsPerMin": 79
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 182.65,
+          "cadenceStepsPerMin": 82
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 184.497,
+          "cadenceStepsPerMin": 85
+        },
+        {
+          "t": 1797100003.3,
+          "headingDeg": 175.033,
+          "cadenceStepsPerMin": 88
+        },
+        {
+          "t": 1797100003.85,
+          "headingDeg": 180.797,
+          "cadenceStepsPerMin": 91
+        },
+        {
+          "t": 1797100004.4,
+          "headingDeg": 178.13,
+          "cadenceStepsPerMin": 94
+        },
+        {
+          "t": 1797100004.95,
+          "headingDeg": 182.375,
+          "cadenceStepsPerMin": 97
+        },
+        {
+          "t": 1797100005.5,
+          "headingDeg": 184.735,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.05,
+          "headingDeg": 183.056,
+          "cadenceStepsPerMin": 103
+        },
+        {
+          "t": 1797100006.6,
+          "headingDeg": 173.708,
+          "cadenceStepsPerMin": 106
+        },
+        {
+          "t": 1797100007.15,
+          "headingDeg": 172.33,
+          "cadenceStepsPerMin": 109
+        },
+        {
+          "t": 1797100007.7,
+          "headingDeg": 170.405,
+          "cadenceStepsPerMin": 112
+        },
+        {
+          "t": 1797100008.25,
+          "headingDeg": 181.84,
+          "cadenceStepsPerMin": 115
+        },
+        {
+          "t": 1797100008.8,
+          "headingDeg": 178.494,
+          "cadenceStepsPerMin": 118
+        },
+        {
+          "t": 1797100009.35,
+          "headingDeg": 169.482,
+          "cadenceStepsPerMin": 121
+        },
+        {
+          "t": 1797100009.9,
+          "headingDeg": 183.894,
+          "cadenceStepsPerMin": 124
+        },
+        {
+          "t": 1797100010.45,
+          "headingDeg": 175.359,
+          "cadenceStepsPerMin": 127
+        }
+      ],
+      "trueLengthM": 14.24,
+      "trueEnd": {
+        "lat": 43.9243719,
+        "lon": 28.6365
+      },
+      "trueBearingDeg": 180,
+      "expected": {
+        "lengthM": 13.88,
+        "lengthErrorM": 0.36,
+        "apertureM": 13.2775,
+        "bearingDeg": 179.2678,
+        "bearingErrorDeg": 0.7322,
+        "endErrorM": 0.4272,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": true
+      }
+    },
+    {
+      "id": "walk_heading_noise_heavy",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 204.04,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "headingDeg": 206.396,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "headingDeg": 212.911,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "headingDeg": 190.273,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "headingDeg": 210.882,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "headingDeg": 215.483,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.3,
+          "headingDeg": 205.388,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.85,
+          "headingDeg": 210.052,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.4,
+          "headingDeg": 190.854,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.95,
+          "headingDeg": 186.817,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.5,
+          "headingDeg": 209.793,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.05,
+          "headingDeg": 211.704,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.6,
+          "headingDeg": 183.148,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.15,
+          "headingDeg": 145.435,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 9.5184,
+      "trueEnd": {
+        "lat": 43.9244196,
+        "lon": 28.6364594
+      },
+      "trueBearingDeg": 200,
+      "expected": {
+        "lengthM": 9.8,
+        "lengthErrorM": 0.2816,
+        "apertureM": 9.0199,
+        "bearingDeg": 202.1751,
+        "bearingErrorDeg": 2.1751,
+        "endErrorM": 0.4213,
+        "degraded": false,
+        "reason": "ok",
+        "gateOpen": true
+      }
+    },
+    {
+      "id": "walk_no_heading_source",
+      "start": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "steps": [
+        {
+          "t": 1797100000,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100000.55,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.1,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.65,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.2,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.75,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.3,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100003.85,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.4,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.95,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.5,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.05,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006.6,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.15,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.7,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "trueLengthM": 10.19,
+      "trueEnd": {
+        "lat": 43.9245,
+        "lon": 28.6366272
+      },
+      "trueBearingDeg": 90,
+      "expected": {
+        "lengthM": 10.5,
+        "lengthErrorM": 0.31,
+        "apertureM": 9.8,
+        "bearingDeg": 0,
+        "bearingErrorDeg": 90,
+        "endErrorM": 14.6298,
+        "degraded": true,
+        "reason": "no_heading",
+        "gateOpen": true
+      }
+    }
+  ],
+  "gate": [
+    {
+      "id": "gate_hovering_on_threshold",
+      "apertures": [
+        8.4,
+        8.6,
+        8.3,
+        8.55,
+        8.45,
+        8.52,
+        8.2,
+        8.8,
+        8.35,
+        8.51
+      ],
+      "expected": {
+        "openFlags": [
+          false,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "gatedFlips": 1,
+        "naiveFlips": 9,
+        "finalOpen": true
+      }
+    },
+    {
+      "id": "gate_cross_up_then_down",
+      "apertures": [
+        2,
+        5,
+        8.7,
+        9,
+        7,
+        6,
+        5
+      ],
+      "expected": {
+        "openFlags": [
+          false,
+          false,
+          true,
+          true,
+          true,
+          false,
+          false
+        ],
+        "gatedFlips": 2,
+        "naiveFlips": 2,
+        "finalOpen": false
+      }
+    },
+    {
+      "id": "gate_never_opens",
+      "apertures": [
+        1,
+        2,
+        3,
+        4.5
+      ],
+      "expected": {
+        "openFlags": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "gatedFlips": 0,
+        "naiveFlips": 0,
+        "finalOpen": false
+      }
+    },
+    {
+      "id": "gate_holds_between_thresholds",
+      "apertures": [
+        9,
+        7,
+        6.6,
+        6.4
+      ],
+      "expected": {
+        "openFlags": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "gatedFlips": 2,
+        "naiveFlips": 2,
+        "finalOpen": false
+      }
+    },
+    {
+      "id": "gate_single_sample_spike",
+      "apertures": [
+        5,
+        5,
+        8.9,
+        5,
+        5
+      ],
+      "expected": {
+        "openFlags": [
+          false,
+          false,
+          true,
+          false,
+          false
+        ],
+        "gatedFlips": 2,
+        "naiveFlips": 2,
+        "finalOpen": false
+      }
+    }
+  ],
+  "degraded": [
+    {
+      "id": "degraded_old_device_no_step_source",
+      "input": {
+        "steps": [],
+        "indoor": true
+      },
+      "opts": {},
+      "expected": {
+        "source": "none",
+        "reason": "no_step_source",
+        "fallback": "indoor",
+        "degraded": true,
+        "trackPoints": 0,
+        "trackLengthM": 0,
+        "apertureM": 0,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_motion_permission_denied",
+      "input": {
+        "steps": [],
+        "indoor": true
+      },
+      "opts": {},
+      "expected": {
+        "source": "none",
+        "reason": "no_step_source",
+        "fallback": "indoor",
+        "degraded": true,
+        "trackPoints": 0,
+        "trackLengthM": 0,
+        "apertureM": 0,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_no_steps_but_good_gps_outdoor",
+      "input": {
+        "steps": [],
+        "gpsTrack": [
+          {
+            "t": 1000,
+            "lat": 43.9245,
+            "lon": 28.6365,
+            "accM": 4
+          },
+          {
+            "t": 1020,
+            "lat": 43.9245,
+            "lon": 28.6367497,
+            "accM": 4
+          },
+          {
+            "t": 1040,
+            "lat": 43.9246799,
+            "lon": 28.6367497,
+            "accM": 4
+          }
+        ],
+        "indoor": false
+      },
+      "opts": {},
+      "expected": {
+        "source": "gps",
+        "reason": "no_step_source",
+        "fallback": null,
+        "degraded": false,
+        "trackPoints": 3,
+        "trackLengthM": 40.0021,
+        "apertureM": 28.2857,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_indoor_gps_60m_error",
+      "input": {
+        "steps": [],
+        "gpsTrack": [
+          {
+            "t": 1000,
+            "lat": 43.9245,
+            "lon": 28.6365,
+            "accM": 60
+          },
+          {
+            "t": 1020,
+            "lat": 43.9245,
+            "lon": 28.6367497,
+            "accM": 60
+          }
+        ],
+        "indoor": true
+      },
+      "opts": {},
+      "expected": {
+        "source": "none",
+        "reason": "no_step_source",
+        "fallback": "indoor",
+        "degraded": true,
+        "trackPoints": 0,
+        "trackLengthM": 0,
+        "apertureM": 0,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_gps_worse_than_max_outdoor",
+      "input": {
+        "steps": [],
+        "gpsTrack": [
+          {
+            "t": 1000,
+            "lat": 43.9245,
+            "lon": 28.6365,
+            "accM": 60
+          },
+          {
+            "t": 1020,
+            "lat": 43.9245,
+            "lon": 28.6367497,
+            "accM": 60
+          }
+        ],
+        "indoor": false
+      },
+      "opts": {},
+      "expected": {
+        "source": "none",
+        "reason": "no_step_source",
+        "fallback": "poor_accuracy",
+        "degraded": true,
+        "trackPoints": 0,
+        "trackLengthM": 0,
+        "apertureM": 0,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_too_few_steps",
+      "input": {
+        "steps": [
+          {
+            "t": 1000,
+            "headingDeg": 0,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1001,
+            "headingDeg": 0,
+            "cadenceStepsPerMin": 100
+          }
+        ],
+        "start": {
+          "lat": 43.9245,
+          "lon": 28.6365
+        }
+      },
+      "opts": {},
+      "expected": {
+        "source": "none",
+        "reason": "too_few_steps",
+        "fallback": "no_fix",
+        "degraded": true,
+        "trackPoints": 0,
+        "trackLengthM": 0,
+        "apertureM": 0,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_walked_but_below_aperture",
+      "input": {
+        "steps": [
+          {
+            "t": 1000,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1001,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1002,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1003,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1004,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1005,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          }
+        ],
+        "start": {
+          "lat": 43.9245,
+          "lon": 28.6365
+        }
+      },
+      "opts": {},
+      "expected": {
+        "source": "none",
+        "reason": "below_aperture",
+        "fallback": "no_fix",
+        "degraded": true,
+        "trackPoints": 0,
+        "trackLengthM": 0,
+        "apertureM": 3.5,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_below_aperture_falls_back_to_gps",
+      "input": {
+        "steps": [
+          {
+            "t": 1000,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1001,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1002,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1003,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1004,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1005,
+            "headingDeg": 90,
+            "cadenceStepsPerMin": 100
+          }
+        ],
+        "start": {
+          "lat": 43.9245,
+          "lon": 28.6365
+        },
+        "gpsTrack": [
+          {
+            "t": 1000,
+            "lat": 43.9245,
+            "lon": 28.6365,
+            "accM": 4
+          },
+          {
+            "t": 1020,
+            "lat": 43.9245,
+            "lon": 28.6367497,
+            "accM": 4
+          },
+          {
+            "t": 1040,
+            "lat": 43.9246799,
+            "lon": 28.6367497,
+            "accM": 4
+          }
+        ]
+      },
+      "opts": {},
+      "expected": {
+        "source": "gps",
+        "reason": "below_aperture",
+        "fallback": null,
+        "degraded": false,
+        "trackPoints": 3,
+        "trackLengthM": 40.0021,
+        "apertureM": 28.2857,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_no_start_position",
+      "input": {
+        "steps": [
+          {
+            "t": 1000,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1001,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1002,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1003,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1004,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1005,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1006,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1007,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1008,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1009,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1010,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1011,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1012,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1013,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1014,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1015,
+            "headingDeg": 45,
+            "cadenceStepsPerMin": 100
+          }
+        ]
+      },
+      "opts": {},
+      "expected": {
+        "source": "none",
+        "reason": "no_start_position",
+        "fallback": "no_fix",
+        "degraded": true,
+        "trackPoints": 0,
+        "trackLengthM": 0,
+        "apertureM": 0,
+        "gateOpen": false
+      }
+    },
+    {
+      "id": "degraded_no_heading_source",
+      "input": {
+        "steps": [
+          {
+            "t": 1000,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1001,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1002,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1003,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1004,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1005,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1006,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1007,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1008,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1009,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1010,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1011,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1012,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1013,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1014,
+            "cadenceStepsPerMin": 100
+          },
+          {
+            "t": 1015,
+            "cadenceStepsPerMin": 100
+          }
+        ],
+        "start": {
+          "lat": 43.9245,
+          "lon": 28.6365
+        }
+      },
+      "opts": {},
+      "expected": {
+        "source": "pdr",
+        "reason": "no_heading",
+        "fallback": null,
+        "degraded": true,
+        "trackPoints": 16,
+        "trackLengthM": 10.5,
+        "apertureM": 10.5,
+        "gateOpen": true
+      }
+    }
+  ],
+  "feed_through": [
+    {
+      "id": "feed_through_pdr_vs_60m_gps",
+      "trueFriend": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "samples": [
+        {
+          "t": 1797100000,
+          "rssi": -84.36
+        },
+        {
+          "t": 1797100002,
+          "rssi": -86.06
+        },
+        {
+          "t": 1797100004,
+          "rssi": -86.2
+        },
+        {
+          "t": 1797100006,
+          "rssi": -83.26
+        },
+        {
+          "t": 1797100008,
+          "rssi": -86.47
+        },
+        {
+          "t": 1797100010,
+          "rssi": -84.07
+        },
+        {
+          "t": 1797100012,
+          "rssi": -78.23
+        },
+        {
+          "t": 1797100014,
+          "rssi": -80.17
+        },
+        {
+          "t": 1797100016,
+          "rssi": -72.78
+        },
+        {
+          "t": 1797100018,
+          "rssi": -75.08
+        },
+        {
+          "t": 1797100020,
+          "rssi": -72.68
+        },
+        {
+          "t": 1797100022,
+          "rssi": -68.16
+        },
+        {
+          "t": 1797100024,
+          "rssi": -63.19
+        },
+        {
+          "t": 1797100026,
+          "rssi": -66.04
+        },
+        {
+          "t": 1797100028,
+          "rssi": -69.87
+        },
+        {
+          "t": 1797100030,
+          "rssi": -68.74
+        }
+      ],
+      "pdrSteps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100001.429,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002.857,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004.286,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100005.714,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100007.143,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100008.571,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100010,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100011.429,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100012.857,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100014.286,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100015.714,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100017.143,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100018.571,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100020,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100021.429,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100022.857,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100024.286,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100025.714,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100027.143,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100028.571,
+          "headingDeg": 323.13,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "pdrTrack": [
+        {
+          "t": 1797100000,
+          "lat": 43.92442413619425,
+          "lon": 28.63660715580593,
+          "accM": 3.084
+        },
+        {
+          "t": 1797100001.429,
+          "lat": 43.92442917238849,
+          "lon": 28.636601911611415,
+          "accM": 3.168
+        },
+        {
+          "t": 1797100002.857,
+          "lat": 43.92443420858274,
+          "lon": 28.636596667416455,
+          "accM": 3.252
+        },
+        {
+          "t": 1797100004.286,
+          "lat": 43.924439244776984,
+          "lon": 28.636591423221052,
+          "accM": 3.336
+        },
+        {
+          "t": 1797100005.714,
+          "lat": 43.92444428097123,
+          "lon": 28.636586179025205,
+          "accM": 3.42
+        },
+        {
+          "t": 1797100007.143,
+          "lat": 43.924449317165475,
+          "lon": 28.636580934828913,
+          "accM": 3.504
+        },
+        {
+          "t": 1797100008.571,
+          "lat": 43.92445435335972,
+          "lon": 28.636575690632178,
+          "accM": 3.588
+        },
+        {
+          "t": 1797100010,
+          "lat": 43.92445938955397,
+          "lon": 28.636570446434998,
+          "accM": 3.672
+        },
+        {
+          "t": 1797100011.429,
+          "lat": 43.92446442574821,
+          "lon": 28.636565202237374,
+          "accM": 3.7560000000000002
+        },
+        {
+          "t": 1797100012.857,
+          "lat": 43.92446946194246,
+          "lon": 28.636559958039307,
+          "accM": 3.84
+        },
+        {
+          "t": 1797100014.286,
+          "lat": 43.9244744981367,
+          "lon": 28.6365547138408,
+          "accM": 3.924
+        },
+        {
+          "t": 1797100015.714,
+          "lat": 43.92447953433095,
+          "lon": 28.636549469641846,
+          "accM": 4.008
+        },
+        {
+          "t": 1797100017.143,
+          "lat": 43.924484570525195,
+          "lon": 28.63654422544245,
+          "accM": 4.092
+        },
+        {
+          "t": 1797100018.571,
+          "lat": 43.92448960671944,
+          "lon": 28.63653898124261,
+          "accM": 4.176
+        },
+        {
+          "t": 1797100020,
+          "lat": 43.924494642913686,
+          "lon": 28.636533737042324,
+          "accM": 4.26
+        },
+        {
+          "t": 1797100021.429,
+          "lat": 43.92449967910793,
+          "lon": 28.636528492841595,
+          "accM": 4.343999999999999
+        },
+        {
+          "t": 1797100022.857,
+          "lat": 43.92450471530218,
+          "lon": 28.636523248640422,
+          "accM": 4.427999999999999
+        },
+        {
+          "t": 1797100024.286,
+          "lat": 43.92450975149642,
+          "lon": 28.636518004438805,
+          "accM": 4.512
+        },
+        {
+          "t": 1797100025.714,
+          "lat": 43.92451478769067,
+          "lon": 28.636512760236744,
+          "accM": 4.595999999999999
+        },
+        {
+          "t": 1797100027.143,
+          "lat": 43.924519823884914,
+          "lon": 28.63650751603424,
+          "accM": 4.68
+        },
+        {
+          "t": 1797100028.571,
+          "lat": 43.92452486007916,
+          "lon": 28.63650227183129,
+          "accM": 4.763999999999999
+        }
+      ],
+      "gpsTrack": [
+        {
+          "t": 1797100000,
+          "lat": 43.9234859,
+          "lon": 28.636023,
+          "accM": 60
+        },
+        {
+          "t": 1797100002,
+          "lat": 43.9244297,
+          "lon": 28.6363409,
+          "accM": 60
+        },
+        {
+          "t": 1797100004,
+          "lat": 43.9252357,
+          "lon": 28.6361464,
+          "accM": 60
+        },
+        {
+          "t": 1797100006,
+          "lat": 43.9245867,
+          "lon": 28.6382136,
+          "accM": 60
+        },
+        {
+          "t": 1797100008,
+          "lat": 43.9252913,
+          "lon": 28.6365823,
+          "accM": 60
+        },
+        {
+          "t": 1797100010,
+          "lat": 43.9246446,
+          "lon": 28.6362071,
+          "accM": 60
+        },
+        {
+          "t": 1797100012,
+          "lat": 43.9245073,
+          "lon": 28.6360339,
+          "accM": 60
+        },
+        {
+          "t": 1797100014,
+          "lat": 43.9245208,
+          "lon": 28.6367569,
+          "accM": 60
+        },
+        {
+          "t": 1797100016,
+          "lat": 43.9237318,
+          "lon": 28.6359915,
+          "accM": 60
+        },
+        {
+          "t": 1797100018,
+          "lat": 43.9246139,
+          "lon": 28.6362846,
+          "accM": 60
+        },
+        {
+          "t": 1797100020,
+          "lat": 43.9241468,
+          "lon": 28.6373854,
+          "accM": 60
+        },
+        {
+          "t": 1797100022,
+          "lat": 43.9244784,
+          "lon": 28.635969,
+          "accM": 60
+        },
+        {
+          "t": 1797100024,
+          "lat": 43.9248737,
+          "lon": 28.6353039,
+          "accM": 60
+        },
+        {
+          "t": 1797100026,
+          "lat": 43.9241074,
+          "lon": 28.6368646,
+          "accM": 60
+        },
+        {
+          "t": 1797100028,
+          "lat": 43.924912,
+          "lon": 28.638072,
+          "accM": 60
+        },
+        {
+          "t": 1797100030,
+          "lat": 43.9243506,
+          "lon": 28.6358698,
+          "accM": 60
+        }
+      ],
+      "expected": {
+        "resolvedSource": "pdr",
+        "resolvedReason": "ok",
+        "resolvedFallback": null,
+        "gateOpen": true,
+        "aperturePdrM": 14,
+        "apertureGpsM": 235.2081,
+        "pdr": {
+          "lat": 43.9245147,
+          "lon": 28.6365121,
+          "accM": 5,
+          "samplesUsed": 16,
+          "apertureM": 14,
+          "errorM": 1.9035
+        },
+        "gps": null,
+        "pdrWithinAcc": true,
+        "gpsWithinAcc": null
+      }
+    },
+    {
+      "id": "feed_through_gate_open_yields_answer",
+      "trueFriend": {
+        "lat": 43.9245,
+        "lon": 28.6365
+      },
+      "samples": [
+        {
+          "t": 1797100000,
+          "rssi": -86.1
+        },
+        {
+          "t": 1797100002,
+          "rssi": -81.56
+        },
+        {
+          "t": 1797100004,
+          "rssi": -83.38
+        },
+        {
+          "t": 1797100006,
+          "rssi": -79.39
+        },
+        {
+          "t": 1797100008,
+          "rssi": -80.24
+        },
+        {
+          "t": 1797100010,
+          "rssi": -79.62
+        },
+        {
+          "t": 1797100012,
+          "rssi": -78.91
+        },
+        {
+          "t": 1797100014,
+          "rssi": -74.5
+        },
+        {
+          "t": 1797100016,
+          "rssi": -78.18
+        },
+        {
+          "t": 1797100018,
+          "rssi": -70.23
+        },
+        {
+          "t": 1797100020,
+          "rssi": -66.78
+        },
+        {
+          "t": 1797100022,
+          "rssi": -66.04
+        },
+        {
+          "t": 1797100024,
+          "rssi": -60.79
+        },
+        {
+          "t": 1797100026,
+          "rssi": -60.62
+        },
+        {
+          "t": 1797100028,
+          "rssi": -56.73
+        },
+        {
+          "t": 1797100030,
+          "rssi": -53.93
+        }
+      ],
+      "pdrSteps": [
+        {
+          "t": 1797100000,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100002,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100004,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100006,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100008,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100010,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100012,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100014,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100016,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100018,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100020,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100022,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100024,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100026,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        },
+        {
+          "t": 1797100028,
+          "headingDeg": 0,
+          "cadenceStepsPerMin": 100
+        }
+      ],
+      "pdrTrack": [
+        {
+          "t": 1797100000,
+          "lat": 43.92441639525124,
+          "lon": 28.6365,
+          "accM": 3.084
+        },
+        {
+          "t": 1797100002,
+          "lat": 43.92442269050248,
+          "lon": 28.6365,
+          "accM": 3.168
+        },
+        {
+          "t": 1797100004,
+          "lat": 43.92442898575372,
+          "lon": 28.6365,
+          "accM": 3.252
+        },
+        {
+          "t": 1797100006,
+          "lat": 43.92443528100496,
+          "lon": 28.6365,
+          "accM": 3.336
+        },
+        {
+          "t": 1797100008,
+          "lat": 43.9244415762562,
+          "lon": 28.6365,
+          "accM": 3.42
+        },
+        {
+          "t": 1797100010,
+          "lat": 43.92444787150744,
+          "lon": 28.6365,
+          "accM": 3.504
+        },
+        {
+          "t": 1797100012,
+          "lat": 43.92445416675868,
+          "lon": 28.6365,
+          "accM": 3.588
+        },
+        {
+          "t": 1797100014,
+          "lat": 43.92446046200992,
+          "lon": 28.6365,
+          "accM": 3.672
+        },
+        {
+          "t": 1797100016,
+          "lat": 43.92446675726116,
+          "lon": 28.6365,
+          "accM": 3.7560000000000002
+        },
+        {
+          "t": 1797100018,
+          "lat": 43.9244730525124,
+          "lon": 28.6365,
+          "accM": 3.84
+        },
+        {
+          "t": 1797100020,
+          "lat": 43.924479347763636,
+          "lon": 28.6365,
+          "accM": 3.924
+        },
+        {
+          "t": 1797100022,
+          "lat": 43.924485643014876,
+          "lon": 28.6365,
+          "accM": 4.008
+        },
+        {
+          "t": 1797100024,
+          "lat": 43.924491938266115,
+          "lon": 28.6365,
+          "accM": 4.092
+        },
+        {
+          "t": 1797100026,
+          "lat": 43.924498233517355,
+          "lon": 28.6365,
+          "accM": 4.176
+        },
+        {
+          "t": 1797100028,
+          "lat": 43.924504528768594,
+          "lon": 28.6365,
+          "accM": 4.26
+        }
+      ],
+      "gpsTrack": [
+        {
+          "t": 1797100000,
+          "lat": 43.9245203,
+          "lon": 28.6360301,
+          "accM": 60
+        },
+        {
+          "t": 1797100002,
+          "lat": 43.9254949,
+          "lon": 28.636286,
+          "accM": 60
+        },
+        {
+          "t": 1797100004,
+          "lat": 43.924483,
+          "lon": 28.6359342,
+          "accM": 60
+        },
+        {
+          "t": 1797100006,
+          "lat": 43.9238913,
+          "lon": 28.6359999,
+          "accM": 60
+        },
+        {
+          "t": 1797100008,
+          "lat": 43.9241056,
+          "lon": 28.6372096,
+          "accM": 60
+        },
+        {
+          "t": 1797100010,
+          "lat": 43.9253665,
+          "lon": 28.6362904,
+          "accM": 60
+        },
+        {
+          "t": 1797100012,
+          "lat": 43.923798,
+          "lon": 28.6366157,
+          "accM": 60
+        },
+        {
+          "t": 1797100014,
+          "lat": 43.9243453,
+          "lon": 28.6348638,
+          "accM": 60
+        },
+        {
+          "t": 1797100016,
+          "lat": 43.9249913,
+          "lon": 28.6354497,
+          "accM": 60
+        },
+        {
+          "t": 1797100018,
+          "lat": 43.9244116,
+          "lon": 28.6364811,
+          "accM": 60
+        },
+        {
+          "t": 1797100020,
+          "lat": 43.9240533,
+          "lon": 28.6360958,
+          "accM": 60
+        },
+        {
+          "t": 1797100022,
+          "lat": 43.9244982,
+          "lon": 28.6369642,
+          "accM": 60
+        },
+        {
+          "t": 1797100024,
+          "lat": 43.9240152,
+          "lon": 28.6355217,
+          "accM": 60
+        },
+        {
+          "t": 1797100026,
+          "lat": 43.9236778,
+          "lon": 28.6363177,
+          "accM": 60
+        },
+        {
+          "t": 1797100028,
+          "lat": 43.9237248,
+          "lon": 28.6352619,
+          "accM": 60
+        },
+        {
+          "t": 1797100030,
+          "lat": 43.9246006,
+          "lon": 28.6377107,
+          "accM": 60
+        }
+      ],
+      "expected": {
+        "resolvedSource": "pdr",
+        "resolvedReason": "ok",
+        "resolvedFallback": null,
+        "gateOpen": true,
+        "aperturePdrM": 9.8,
+        "apertureGpsM": 229.7649,
+        "pdr": {
+          "lat": 43.9245035,
+          "lon": 28.6365,
+          "accM": 5,
+          "samplesUsed": 16,
+          "apertureM": 9.8,
+          "errorM": 0.3904
+        },
+        "gps": null,
+        "pdrWithinAcc": true,
+        "gpsWithinAcc": null
+      }
+    }
+  ]
+}
