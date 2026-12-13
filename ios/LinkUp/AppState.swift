@@ -379,6 +379,11 @@ final class AppState: ObservableObject {
     @Published var hideMessagePreviews: Bool {
         didSet { userDefaults.set(hideMessagePreviews, forKey: DefaultsKey.hideMessagePreviews) }
     }
+    /// "Mute alerts" (Android parity, b491a7dd): no message or announcement notifications while ON. Messages and
+    /// announcements still arrive and show in the app. Default OFF.
+    @Published var muteAlerts: Bool {
+        didSet { userDefaults.set(muteAlerts, forKey: DefaultsKey.muteAlerts) }
+    }
     @Published var selectedTab: AppTab = .radar
     /// Set by a message-notification tap; MessagesView opens that chat and clears it.
     @Published var pendingOpenChatFriendId: Data?
@@ -549,6 +554,7 @@ final class AppState: ObservableObject {
         static let bluetoothStepAnswered = "linkup.permOnboarding.bluetoothAnswered.v1"
         static let bluetoothUserEnabled = "linkup.permOnboarding.bluetoothEnabled.v1"
         static let hideMessagePreviews = "linkup.hideMessagePreviews.v1"
+        static let muteAlerts = "linkup.muteAlerts.v1"
         static let issueReportFrames = "linkup.issueReportFrames.v1"
         static let ownIssueReportTimes = "linkup.ownIssueReportTimes.v1"
         static let votedIssueReportIds = "linkup.votedIssueReportIds.v1"
@@ -620,6 +626,7 @@ final class AppState: ObservableObject {
             userDefaults.set(bluetoothOnboarding.enabled, forKey: DefaultsKey.bluetoothUserEnabled)
         }
         self.hideMessagePreviews = userDefaults.bool(forKey: DefaultsKey.hideMessagePreviews)
+        self.muteAlerts = userDefaults.bool(forKey: DefaultsKey.muteAlerts)
         self.shareCrowdData = userDefaults.bool(forKey: DefaultsKey.shareCrowdData)
         let storedShareLocationNearby = userDefaults.bool(forKey: DefaultsKey.shareLocationNearby)
         self.shareLocationNearby = storedShareLocationNearby
@@ -808,6 +815,17 @@ final class AppState: ObservableObject {
     }
 
     var showsNotificationsOffBanner: Bool {
+        MessageNotificationPolicy.showsOffBanner(
+            systemDenied: FirstRunSequencer.showsNotificationsOffBanner(
+                authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
+            ),
+            muted: muteAlerts
+        )
+    }
+
+    /// Whether the off banner must send the user to iOS Settings (system permission denied), as opposed to
+    /// only unmuting LinkUp's own "Mute alerts".
+    var notificationsDeniedBySystem: Bool {
         FirstRunSequencer.showsNotificationsOffBanner(
             authStatus: notificationStatusKnown ? announcementNotificationStatus : nil
         )
@@ -938,7 +956,8 @@ final class AppState: ObservableObject {
             openChatFriendId: openChatFriendId,
             appIsActive: isInForeground,
             authorized: true,
-            hidePreviews: hideMessagePreviews
+            hidePreviews: hideMessagePreviews,
+            muted: muteAlerts
         )
         // Cheap checks first; the authorization status is read only when a notification would be shown.
         guard MessageNotificationPolicy.content(for: input) != nil else { return }
@@ -951,6 +970,7 @@ final class AppState: ObservableObject {
                 current.authorized = status == .authorized
                 current.openChatFriendId = self.openChatFriendId
                 current.appIsActive = self.isInForeground
+                current.muted = self.muteAlerts
                 if let content = MessageNotificationPolicy.content(for: current) {
                     self.messageNotificationPoster.post(content)
                 }
@@ -3235,6 +3255,8 @@ final class AppState: ObservableObject {
         alert: OrganizerBroadcast,
         organizerLabel: String
     ) {
+        // b491a7dd: "Mute alerts" suppresses the system notification (the announcement still shows in the app).
+        guard MessageNotificationPolicy.shouldNotifyAnnouncement(muted: muteAlerts, isDuplicate: false) else { return }
         // 30f6662a: notifications are release-facing too — no hop count or key label.
         let payload = AnnouncementNotificationPayload(
             identifier: "linkup.announcement.\(alert.id.hexString)",
@@ -3246,7 +3268,7 @@ final class AppState: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.announcementNotificationStatus = status
-                guard status == .authorized else { return }
+                guard status == .authorized, !self.muteAlerts else { return }
                 self.announcementNotificationClient.schedule(payload, completion: nil)
             }
         }
