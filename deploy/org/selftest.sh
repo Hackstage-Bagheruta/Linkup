@@ -18,6 +18,14 @@
 #   8  DELIBERATE FAILURE: the service stopped                   -> verify.sh exits 1
 #   9  a second release + rollback.sh returns to the first, state untouched
 #  10  rollback.sh --dry-run changes nothing; --list is honest
+#  11  install.sh creates the service user/group on a host that has neither (a user namespace
+#      with a clean /etc stands in for a fresh container), and a second run leaves it alone
+#  12  the shipped nftables guard is real: firewall-test.sh loads it into a throwaway network
+#      namespace, where the proxy source connects and everything else is rejected
+#  13  --bind/--upstream are parameters: a 0.0.0.0 install records the bind, renders the vhost
+#      for the proxy host, and verify.sh gates the deviation instead of warning about it.
+#      A non-loopback bind is REFUSED unless the shipped guard is already loaded (or the run
+#      opts in with --allow-unguarded-bind), and an IPv6 --upstream is bracketed in proxy_pass
 #
 # The service under test is deploy/org/selftest/contract-fixture-server.mjs — a labelled test
 # double, not the product backend (server/org lives on branch feat/org-backend). The kit is
@@ -50,7 +58,7 @@ while [ $# -gt 0 ]; do
     --keep) KEEP=1 ;;
     --source) SOURCE="${2:?}"; shift ;;
     --port) PORT="${2:?}"; shift ;;
-    -h|--help) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,42p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
   shift
@@ -166,6 +174,27 @@ expect_line "dry-run prints the env write" 'would: write .*org\.env' "$WORK/dryr
 expect_line "dry-run prints the symlink switch" "would: point current" "$WORK/dryrun.out"
 expect_line "dry-run prints the unit install" 'would: install .*linkup-org\.service' "$WORK/dryrun.out"
 expect_line "dry-run says nothing was written" 'nothing was written' "$WORK/dryrun.out"
+
+# The other half of that promise: "--dry-run ... need no root" (install.sh header). The run above
+# uses a throwaway root, where require_root() short-circuits, so it could not see the gate. Run
+# the same command as the current user against the REAL / — every step must print "would:" and
+# touch nothing. The four real paths are compared before and after, which keeps the check honest
+# on a host that already carries an install (CT120): it must not gain or lose anything either.
+REAL_PATHS="/opt/linkup-org /var/lib/linkup-org /etc/linkup-org /var/log/linkup-org"
+real_state() { local p out=""; for p in $REAL_PATHS; do [ -e "$p" ] && out="${out}${p} "; done; printf '%s' "$out"; return 0; }
+REAL_BEFORE="$(real_state)"
+env -u LINKUP_ORG_ROOT -u LINKUP_ORG_PREFIX -u LINKUP_ORG_STATE_DIR -u LINKUP_ORG_ETC_DIR \
+    -u LINKUP_ORG_ENV -u LINKUP_ORG_UNIT_DIR -u LINKUP_ORG_UNIT -u LINKUP_ORG_LOG_DIR \
+    "$INSTALL" --dry-run --source "$SOURCE" > "$WORK/dryrun-real-root.out" 2>&1
+expect "dry-run against the real / exits 0 as $(id -un) (it needs no root)" 0 "$?"
+expect_line "dry-run against the real / plans the account it would create" \
+  'would: (groupadd|useradd)|service user .* nothing to create' "$WORK/dryrun-real-root.out"
+REAL_AFTER="$(real_state)"
+if [ "$REAL_BEFORE" = "$REAL_AFTER" ]; then
+  OK "dry-run against the real / created nothing (${REAL_AFTER:-nothing present before or after})"
+else
+  BAD "dry-run against the real / changed the host: before [${REAL_BEFORE}] after [${REAL_AFTER}]"
+fi
 
 # =========================================================================== 2. install
 NOTE "2. install.sh against a throwaway root (no root, no systemd)"
@@ -342,6 +371,183 @@ expect_line "--list shows the other release too" 'selftest-2' "$WORK/rollback-li
 "$ROLLBACK" --to does-not-exist > "$WORK/rollback-bad.out" 2>&1
 expect "rollback refuses an unknown release" 1 "$?"
 expect_line "it says why" 'is not under' "$WORK/rollback-bad.out"
+
+# =========================================================================== 11. clean host
+NOTE "11. install.sh creates the service account on a host that has never had it"
+# The G1 defect this closes: the kit's first `install -d -o linkup-org` died with
+# `install: invalid user 'linkup-org'` on a fresh container, and the self-test could not see it
+# because it runs as the current user, on a host that already had the account.
+#
+# The check itself lives in deploy/org/selftest/clean-host-install.sh so it is one command for an
+# operator too: it re-executes itself under `unshare` with the subordinate id range useradd needs
+# and runs the REAL installer as uid 0 against a clean /etc (no linkup-org user, no group).
+# Exit 77 there means "cannot run here" and carries the reason — a SKIP, never a pass.
+CLEAN_OUT="$("${KIT_DIR}/selftest/clean-host-install.sh" "$SOURCE" "$PORT" 2>&1)"
+CLEAN_RC=$?
+while IFS= read -r line; do
+  case "$line" in
+    "RESULT ok "*)  OK "${line#RESULT ok }" ;;
+    "RESULT bad "*) BAD "${line#RESULT bad }" ;;
+    SKIP-UNSUPPORTED*|SKIP-*) INFO "${line#SKIP-UNSUPPORTED: }" ;;
+    INSTALL1*|INSTALL2*) : ;;   # installer output is only interesting when something failed
+    "") : ;;
+    *) INFO "$line" ;;
+  esac
+done <<EOF_CLEAN
+$CLEAN_OUT
+EOF_CLEAN
+if [ "$CLEAN_RC" -eq 77 ]; then
+  INFO "SKIP: the clean-host check cannot run here (reason above); run it by hand on any host with"
+  INFO "      user namespaces, or as root on a fresh container:"
+  INFO "      deploy/org/selftest/clean-host-install.sh \$PWD 18790"
+elif [ "$CLEAN_RC" -ne 0 ]; then
+  BAD "the clean-host check exited ${CLEAN_RC}: installer output follows"
+  printf '%s\n' "$CLEAN_OUT" | sed -n 's/^INSTALL[12] /   /p' | sed -n '1,40p'
+fi
+
+# =========================================================================== 12. firewall
+NOTE "12. the shipped nftables guard is real (negative test in a throwaway netns)"
+"$KIT_DIR/firewall-test.sh" > "$WORK/firewall.out" 2>&1
+FW_RC=$?
+printf '   ---- firewall-test.sh ----\n'
+grep -E 'PASS|FAIL|SKIP|passed,' "$WORK/firewall.out" | sed 's/^/   /'
+printf '   --------------------------\n'
+expect "firewall-test.sh exits 0" 0 "$FW_RC"
+expect_line "the port answered loopback (allowed source)" 'PASS allowed-source' "$WORK/firewall.out"
+expect_line "a non-allowlisted source was REJECTED"        'PASS negative'       "$WORK/firewall.out"
+expect_line "an allowlisted proxy source got through"      'PASS proxy-source'   "$WORK/firewall.out"
+
+# =========================================================================== 13. bind parameter
+NOTE "13. --bind/--upstream are parameters and verify.sh gates the split deploy"
+SPLIT_ROOT="${WORK}/split-root"
+SPLIT_PORT=$((PORT + 100))
+LINKUP_ORG_ROOT="$SPLIT_ROOT" "$INSTALL" --source "$SOURCE" --no-systemd --port "$SPLIT_PORT" \
+  --bind 0.0.0.0 --upstream 192.168.100.38 --allow-unguarded-bind --payload organizer-web \
+  --with deploy/org/selftest --service-entry deploy/org/selftest/contract-fixture-server.mjs \
+  --release-id split-1 > "$WORK/split-install.out" 2>&1
+expect "install.sh --bind 0.0.0.0 --upstream ... --allow-unguarded-bind exits 0" 0 "$?"
+expect_line "the opt-in is loud, not silent: it warns on stderr" 'warn --allow-unguarded-bind' "$WORK/split-install.out"
+SPLIT_ENV="${SPLIT_ROOT}/etc/linkup-org/org.env"
+SPLIT_REL="${SPLIT_ROOT}/opt/linkup-org"
+if grep -qE '^ORG_HOST=0\.0\.0\.0$' "$SPLIT_ENV" 2>/dev/null; then
+  OK "org.env records the parameterised bind: ORG_HOST=0.0.0.0"
+else
+  BAD "org.env did not record ORG_HOST=0.0.0.0 ($(grep -E '^ORG_HOST=' "$SPLIT_ENV" 2>/dev/null))"
+fi
+if grep -qE '^vhost_upstream=192\.168\.100\.38$' "${SPLIT_REL}/split-1/RELEASE" 2>/dev/null; then
+  OK "RELEASE records the vhost upstream (192.168.100.38) — verify.sh reads it back"
+else
+  BAD "RELEASE carries no vhost_upstream=192.168.100.38"
+fi
+SPLIT_VHOST="${SPLIT_REL}/split-1/kit/nginx/linkup-org.locations.rendered.conf"
+if grep -q "proxy_pass http://192.168.100.38:${SPLIT_PORT};" "$SPLIT_VHOST" 2>/dev/null; then
+  OK "the rendered vhost proxies to the org host, not to 127.0.0.1"
+else
+  BAD "the rendered vhost does not proxy to 192.168.100.38:${SPLIT_PORT}"
+fi
+LINKUP_ORG_ROOT="$SPLIT_ROOT" "$VERIFY" --mode process --base-url "http://127.0.0.1:${SPLIT_PORT}" \
+  --pid-file "$WORK/none.pid" > "$WORK/split-verify.out" 2>&1
+expect_line "verify.sh accepts the split deploy's vhost" 'PASS +vhost-static' "$WORK/split-verify.out"
+expect_line "verify.sh reports the bind as a gated configuration, not a deviation by name" \
+  'WARN +bind-guard +ORG_HOST=0\.0\.0\.0' "$WORK/split-verify.out"
+expect_line "the old ORG_HOST-is-not-loopback warning is gone" 'is not loopback-only; nginx is the only front door' \
+  "$WORK/split-verify.out" absent
+LINKUP_ORG_ROOT="$SPLIT_ROOT" "$INSTALL" --source "$SOURCE" --no-systemd --bind nonsense \
+  > "$WORK/split-bad.out" 2>&1
+expect "install.sh refuses a non-address --bind" 1 "$?"
+expect_line "it says what it wants" 'must be an IPv4 or IPv6 literal' "$WORK/split-bad.out"
+
+# --- 13a. the guard must be in front of the port BEFORE the unit starts ----------------------
+# The MED defect: install.sh printed "nothing is exposed yet: apply the shipped guard" as a
+# `note` and then started the unit with --bind 0.0.0.0 anyway, so from the first second the desk
+# answered anything that could route to the port — until an operator remembered `nft -f`. The
+# note is a refusal now. The two ways through it are checks as well, because a gate that refused
+# everything would also look green here.
+GUARD_ROOT="${WORK}/guard-root"
+GUARD_CMD=("$INSTALL" --source "$SOURCE" --no-systemd --port "$SPLIT_PORT" --bind 0.0.0.0
+           --payload organizer-web --with deploy/org/selftest
+           --service-entry deploy/org/selftest/contract-fixture-server.mjs)
+
+LINKUP_ORG_ROOT="$GUARD_ROOT" "${GUARD_CMD[@]}" --release-id guard-1 > "$WORK/guard-refuse.out" 2>&1
+expect "install.sh REFUSES --bind 0.0.0.0 while inet linkup_org_guard is not loaded" 1 "$?"
+expect_line "the refusal names the exact flag that overrides it" '--allow-unguarded-bind' "$WORK/guard-refuse.out"
+expect_line "the refusal says what to do instead: load the guard, then re-run" \
+  'sudo nft -f deploy/org/nftables/linkup-org.nft' "$WORK/guard-refuse.out"
+if [ -e "$GUARD_ROOT" ]; then
+  BAD "the refusal still created ${GUARD_ROOT}: it must stop before anything is written"
+else
+  OK "the refusal wrote nothing (no release tree, no org.env, no unit) and started nothing"
+fi
+printf '   ---- install.sh refusal (by design) ----\n'
+sed 's/^/   /' "$WORK/guard-refuse.out"
+printf '   ----------------------------------------\n'
+
+# The gate keys on the guard, not on the word "non-loopback": with the table loaded for this port
+# the same command goes through. `nft` is stubbed for those two (reading a real ruleset needs
+# root); deploy/org/firewall-test.sh is the check that loads the real file into a real namespace.
+write_nft_stub() { # $1 = the port whose guard the stub reports
+  mkdir -p "${WORK}/nft-stub/$1"
+  cat > "${WORK}/nft-stub/$1/nft" <<EOF
+#!/bin/sh
+[ "\$2 \$3 \$4" = "table inet linkup_org_guard" ] || exit 1
+cat <<'NFTTABLE'
+table inet linkup_org_guard {
+	chain input {
+		tcp dport $1 ip saddr @org_proxies accept
+		tcp dport $1 reject with tcp reset
+	}
+}
+NFTTABLE
+EOF
+  chmod +x "${WORK}/nft-stub/$1/nft"
+}
+write_nft_stub "$SPLIT_PORT"
+PATH="${WORK}/nft-stub/${SPLIT_PORT}:$PATH" LINKUP_ORG_ROOT="$GUARD_ROOT" "${GUARD_CMD[@]}" \
+  --release-id guard-2 > "$WORK/guard-loaded.out" 2>&1
+expect "the same command is let through when the guard is ALREADY loaded for the port" 0 "$?"
+expect_line "it reports the loaded guard instead of the window" \
+  "the guard for port ${SPLIT_PORT} is already loaded" "$WORK/guard-loaded.out"
+
+# A guard for a different port guards nothing: the shipped file defaults to ORG_PORT 8788.
+write_nft_stub 8788
+PATH="${WORK}/nft-stub/8788:$PATH" LINKUP_ORG_ROOT="${WORK}/guard-root-b" "${GUARD_CMD[@]}" \
+  --release-id guard-3 > "$WORK/guard-wrong-port.out" 2>&1
+expect "a loaded guard that does not cover the port is refused too" 1 "$?"
+expect_line "it says the table is loaded but covers another port" \
+  "does not cover port ${SPLIT_PORT}" "$WORK/guard-wrong-port.out"
+
+# --- 13b. an IPv6 --upstream is an authority, so it is bracketed in proxy_pass ---------------
+# `--upstream ::1` used to render `proxy_pass http://::1:PORT`, which is not a URL (RFC 3986
+# §3.2.2 wants the brackets) and which nginx rejects. IPv4 must stay byte-identical, so both
+# directions are pinned — a fix that bracketed everything would break the assert below.
+V6_ROOT="${WORK}/v6-root"
+LINKUP_ORG_ROOT="$V6_ROOT" "$INSTALL" --source "$SOURCE" --no-systemd --port "$SPLIT_PORT" \
+  --upstream ::1 --payload organizer-web --with deploy/org/selftest \
+  --service-entry deploy/org/selftest/contract-fixture-server.mjs --release-id v6-1 \
+  > "$WORK/v6-install.out" 2>&1
+expect "install.sh --upstream ::1 (an IPv6 literal) exits 0" 0 "$?"
+V6_VHOST="${V6_ROOT}/opt/linkup-org/v6-1/kit/nginx/linkup-org.locations.rendered.conf"
+if grep -qF "proxy_pass http://[::1]:${SPLIT_PORT};" "$V6_VHOST" 2>/dev/null; then
+  OK "the rendered vhost brackets the IPv6 upstream: proxy_pass http://[::1]:${SPLIT_PORT};"
+else
+  BAD "the IPv6 upstream is not bracketed: $(grep -m1 proxy_pass "$V6_VHOST" 2>/dev/null)"
+fi
+expect_line "no unbracketed IPv6 authority is rendered anywhere" 'proxy_pass http://::1:' "$V6_VHOST" absent
+if grep -qE '^vhost_upstream=\[::1\]$' "${V6_ROOT}/opt/linkup-org/v6-1/RELEASE" 2>/dev/null; then
+  OK "RELEASE records the bracketed authority ([::1]) that verify.sh compares"
+else
+  BAD "RELEASE does not record vhost_upstream=[::1]"
+fi
+LINKUP_ORG_ROOT="$V6_ROOT" "$VERIFY" --mode process --base-url "http://127.0.0.1:${SPLIT_PORT}" \
+  --pid-file "$WORK/none.pid" > "$WORK/v6-verify.out" 2>&1
+expect_line "verify.sh accepts the bracketed IPv6 upstream (the gate compares it literally)" \
+  'PASS +vhost-static' "$WORK/v6-verify.out"
+if grep -qF "proxy_pass http://192.168.100.38:${SPLIT_PORT};" "$SPLIT_VHOST" 2>/dev/null \
+   && ! grep -qF 'proxy_pass http://[192' "$SPLIT_VHOST"; then
+  OK "the IPv4 upstream is byte-identical and unbracketed (proxy_pass http://192.168.100.38:${SPLIT_PORT};)"
+else
+  BAD "the IPv4 upstream render changed: $(grep -m1 proxy_pass "$SPLIT_VHOST" 2>/dev/null)"
+fi
 
 # =========================================================================== summary
 stop_service

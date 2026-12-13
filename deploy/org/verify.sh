@@ -12,6 +12,8 @@
 #
 # Gates:
 #   env-file              org.env exists, 0600, seed is 64 hex, key_id 1..8, db inside the state dir
+#   bind-guard            ORG_HOST is loopback only (§4), or a non-loopback bind is covered by
+#                         the shipped nftables table for that port (deploy/org/nftables/)
 #   release-layout        current -> release, RELEASE metadata, service entry, desk site present
 #   state-dir             exists, owned by the service user, not group/world writable
 #   service-active        systemd unit active (or the process alive in process mode)
@@ -96,6 +98,12 @@ SERVICE_ENTRY="${EXPECT_ENTRY:-$(env_value ORG_SERVICE_ENTRY)}"
 if [ -z "$SERVICE_ENTRY" ] && [ -f "${CURRENT_LINK}/RELEASE" ]; then
   SERVICE_ENTRY="$(sed -n 's/^service_entry=//p' "${CURRENT_LINK}/RELEASE" | tail -n1)"
 fi
+# What install.sh rendered into the snippet's proxy_pass (RELEASE metadata). A release from an
+# older kit carries no such line: 127.0.0.1 is what those rendered. An IPv6 literal is stored
+# bracketed (`[::1]`) because that is the authority proxy_pass takes, so it is compared as a
+# literal below rather than interpolated into a regex.
+UPSTREAM_CFG="$(sed -n 's/^vhost_upstream=//p' "${CURRENT_LINK}/RELEASE" 2>/dev/null | tail -n1)"
+UPSTREAM_CFG="${UPSTREAM_CFG:-127.0.0.1}"
 SERVICE_ENTRY="${SERVICE_ENTRY:-server/org/server.mjs}"
 
 note "root        ${ROOT}"
@@ -129,8 +137,31 @@ case "$DB_PATH_CFG" in
   "") fail "env-file" "ORG_DB_PATH is unset (contract §4 pins a SQLite db in the state dir)"; ENV_FAIL=1 ;;
   *) fail "env-file" "ORG_DB_PATH=${DB_PATH_CFG} is outside the state dir ${STATE_DIR} (contract §4)"; ENV_FAIL=1 ;;
 esac
-if [ "$HOST_CFG" != "127.0.0.1" ] && [ "$HOST_CFG" != "::1" ] && [ "$HOST_CFG" != "localhost" ]; then
-  warnc "env-file" "ORG_HOST=${HOST_CFG}: the service is not loopback-only; nginx is the only front door by design (§4)"
+
+# --- bind-guard: a split deploy is a supported configuration, not a deviation ------
+# ORG_HOST used to be a constant, so any non-loopback value was necessarily a hand edit and was
+# reported by name as a disagreement with §4. It is a parameter now (install.sh --bind), and
+# what actually needs proving changed: if the port is not loopback-only, the guard that keeps it
+# loopback-plus-proxy-only must be loaded. deploy/org/firewall-test.sh is the negative test
+# (allowed source connects, everything else rejected); this gate is the "is it applied" half.
+say "bind guard"
+HOST_IS_LOOPBACK=0
+case "$HOST_CFG" in 127.*|::1|localhost|"") HOST_IS_LOOPBACK=1 ;; esac
+if [ "$HOST_IS_LOOPBACK" = 1 ]; then
+  pass "bind-guard" "ORG_HOST=${HOST_CFG:-$DEFAULT_HOST}: loopback only, nginx is the front door (§4)"
+elif command -v nft >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
+  GUARD="$(org_guard_table || true)"
+  if [ -z "$GUARD" ]; then
+    fail "bind-guard" "ORG_HOST=${HOST_CFG} but the table inet linkup_org_guard is not loaded: the port answers anything that can route to it. Apply deploy/org/nftables/linkup-org.nft (sudo nft -f) or bind loopback"
+  elif ! printf '%s' "$GUARD" | grep -qE "dport ${PORT}[^0-9]"; then
+    fail "bind-guard" "the loaded linkup_org_guard does not mention port ${PORT}: it guards a different port (fix define ORG_PORT and re-apply)"
+  elif ! printf '%s' "$GUARD" | grep -qE 'reject|drop'; then
+    fail "bind-guard" "the loaded linkup_org_guard has no reject/drop: whatever it does not accept is still allowed"
+  else
+    pass "bind-guard" "ORG_HOST=${HOST_CFG}: port ${PORT} answers loopback plus the listed proxy sources, everything else is rejected (nftables linkup_org_guard)"
+  fi
+else
+  warnc "bind-guard" "ORG_HOST=${HOST_CFG} is not loopback-only and this run cannot inspect nftables (needs root + nft): run sudo deploy/org/verify.sh, and prove the guard with deploy/org/firewall-test.sh --target <org-host>:${PORT}"
 fi
 if [ "$ENV_FAIL" = 0 ]; then
   pass "env-file" "0600, seed 64 hex, key_id ${KEY_ID_CFG:-1}, db under ${STATE_DIR}"
@@ -538,7 +569,14 @@ if [ -f "$VHOST" ]; then
   check_grep 'location = /org-healthz' 'vhost health location' "$VHOST"
   check_grep 'Cache-Control "no-store"' 'no-store on API responses' "$VHOST"
   check_grep 'client_max_body_size 4k' '4096 B body cap' "$VHOST"
-  check_grep "proxy_pass http://127.0.0.1:${PORT}" "proxy_pass to 127.0.0.1:${PORT}" "$VHOST"
+  # UPSTREAM_CFG is compared as characters, not as a pattern: an IPv6 literal arrives bracketed
+  # (`[::1]`) and grep -E would read the brackets as a character class.
+  UPSTREAM_RE="$(printf '%s' "$UPSTREAM_CFG" | sed -e 's/\./\\./g' -e 's/\[/\\[/g' -e 's/\]/\\]/g')"
+  check_grep "proxy_pass http://${UPSTREAM_RE}:${PORT}" "proxy_pass to ${UPSTREAM_CFG}:${PORT}" "$VHOST"
+  if [ "$UPSTREAM_CFG" = "0.0.0.0" ]; then
+    fail "vhost-static" "the snippet proxies to 0.0.0.0:${PORT}: that is a bind address, not something nginx can connect to (re-render with install.sh --upstream <org-host-ip>)"
+    VHOST_FAIL=1
+  fi
   check_grep 'proxy_set_header X-Forwarded-For ""' 'client-supplied XFF stripped' "$VHOST"
   if grep -qE 'proxy_add_x_forwarded_for' "$VHOST"; then
     fail "vhost-static" "the snippet trusts proxy_add_x_forwarded_for: a client can spoof its address into the login limiter"
