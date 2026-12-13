@@ -1353,6 +1353,19 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         return collectLocFuseSources(ble, net, rssi)
     }
 
+    /** LOC-FAR: last `radar_plot` detail + time per friend (RAM only). */
+    private val radarPlotLogState = HashMap<String, Pair<Map<String, Any>, Long>>()
+
+    /** LOG-v1 `radar_plot`: at most once per friend per 30 s unless the detail changes. Never coordinates. */
+    private fun logRadarPlot(peerId: Bytes8, peerIdHex: String, detail: Map<String, Any>, nowSec: Long) {
+        synchronized(radarPlotLogState) {
+            val last = radarPlotLogState[peerIdHex]
+            if (last != null && last.first == detail && nowSec - last.second < Radar6.LOG_MIN_INTERVAL_SEC) return
+            radarPlotLogState[peerIdHex] = detail to nowSec
+        }
+        if (::logV1.isInitialized) logV1.radarPlot(peerId, detail)
+    }
+
     /** Fuse the friend's methods, then hand the fused fix to r6 (never a second "where" notion). */
     private fun fusedPlotFor(
         peerId: Bytes8,
@@ -1363,6 +1376,10 @@ class LinkUpBleService : Service(), Radar6FindBridge {
         rssiDistanceM: Double?,
     ): FusedPlotState {
         val sources = locFuseSourcesFor(peerId, peerIdHex, nowSec)
+        // LOC-FAR (6db53ab1, LOC-FUSE §8): the friend's fresh CAL-2 Kalman RSSI overrides a far indoor GPS distance.
+        val snap = peerRegistry.snapshots().firstOrNull { it.userId == peerId }
+        val rssiAgeSec = snap?.takeIf { it.lastSeenMs > 0L }?.let { (nowSec * 1000L - it.lastSeenMs) / 1000.0 }
+        val rssiDbm = rssiAgeSec?.let { snap?.filteredRssiDbm }
         val result = LocFuse.plotR6Fused(
             now = nowSec,
             own = ownFix,
@@ -1372,7 +1389,13 @@ class LinkUpBleService : Service(), Radar6FindBridge {
             rssiDistanceM = rssiDistanceM,
             rangeM = null,
             peerMaxAgeSec = Radar6.PEER_FIX_TTL_SEC,
+            rssiDbm = rssiDbm,
+            rssiAgeSec = rssiAgeSec,
         )
+        (result.plot as? Radar6Plot.Point)?.let { point ->
+            val fresh = rssiDbm.takeIf { rssiAgeSec != null && rssiAgeSec in 0.0..Radar6.CLOSE_RSSI_MAX_AGE_SEC }
+            logRadarPlot(peerId, peerIdHex, Radar6.logDetail(point, fresh), nowSec)
+        }
         return FusedPlotState(
             fused = result.fused,
             plot = result.plot,
