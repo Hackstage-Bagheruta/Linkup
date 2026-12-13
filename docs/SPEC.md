@@ -614,7 +614,8 @@ RC8/F5). This is a wire + crypto change: nothing in this appendix may be impleme
 "Other → drop" on every platform.
 
 Reference codec + vectors: `core/ranging/ranging.mjs`, `core/ranging/traces/ranging_vectors.json`
-(`node core/ranging/gen_ranging.mjs --check`, `node --test core/ranging/ranging.test.mjs`).
+(`node core/ranging/gen_ranging.mjs --check`, `node --test core/ranging/ranging.test.mjs`): `frames`
+(accept / reject), `sender_refuses`, `initiator`, `responder`, `cross_type`, `zero_shared`, `hkdf_labels`.
 
 ### R.1 Purpose and scope
 
@@ -635,7 +636,7 @@ Reference codec + vectors: `core/ranging/ranging.mjs`, `core/ranging/traces/rang
 | `flags` | `0x00` |
 | `hop_count` / `max_hops` | `0` / `0`. Anything else → drop. Relays MUST drop and NEVER enqueue `RANGE`. |
 | `ttl_sec` | `1..30`, default `15`. |
-| `src_id` / `dst_id` | sender / a paired friend whose `pk` was authenticated by QR (§7.3). Never `BROADCAST_ID`. |
+| `src_id` / `dst_id` | sender / a paired friend whose `pk` was authenticated by QR (§7.3). Never `BROADCAST_ID`. `src_id == dst_id` → drop. A `src_id` that is not such a paired friend → drop (no key to try). |
 | `payload_len` | `54..474` = `12 B nonce || plaintext (26 + token_len) || 16 B GCM tag`; frame ≤ 512 B. |
 | signature | none (AEAD authenticates the pair). No `RECEIPT` for `RANGE`. |
 
@@ -643,17 +644,27 @@ Frame length MUST equal `38 + payload_len`. Link-layer chunking (§4) carries it
 
 ### R.3 Keys and AEAD
 
-- `shared = X25519(my_priv, peer_pub)` (the LOC keys, §7.3; all-zero → reject).
+- `shared = X25519(my_priv, peer_pub)` (the LOC keys, §7.3); an all-zero `shared` MUST be rejected before
+  HKDF (the core reference now checks it explicitly in both `deriveRangeKey` and `deriveLocKey`).
+- The receiver derives the key from the **frame's `src_id`**: it looks up the paired friend with that `user_id`
+  and uses that friend's authenticated `pk`. Because the whole header (with `src_id`) is the AAD, a paired
+  friend A cannot forge a frame claiming to be friend C: A does not know `X25519(C_priv, B_pub)`. This is why
+  `RANGE` needs no Ed25519 signature; do not add one.
 - `K_rng = HKDF-SHA256(ikm = shared, salt = min_lex(src,dst) || max_lex(src,dst), info = "linkup-rng-v1" || src_id || dst_id, L = 32)`;
   `fp_rng = SHA-256(K_rng)[0..8]`. A separate label from LOC (`linkup-loc-v1`) and NET (`linkup-netloc-v1`), so
   each key has its own nonce space and counters, and a `RANGE` frame can never be opened as `LOC` (vectors
   `loc_key_cannot_open`, `type_changed_to_loc`).
 - `AES-256-GCM`, 12-byte CSPRNG nonce per frame, `AAD` = the 38-byte header (binds `type = 0x08`, ids, `msg_id`,
-  `created_at`, `ttl_sec`, `max_hops = 0`, `payload_len`).
+  `created_at`, `ttl_sec`, `max_hops = 0`, `payload_len`). The nonce is sent but is **not** part of the AAD, as
+  in LOC: GCM already authenticates it (a changed nonce fails the tag). Ports must not "add" it to the AAD.
 - Replay: `seq` (plaintext) with `next_tx_seq[fp_rng]` / `last_rx_seq[fp_rng]`, same persistence rules as LOC
   (stored with `user_id`/`ik`/`pk`; sender persists the increment before sending). Receiver drops
-  `seq ≤ last_rx_seq` and advances it only for a frame that passed every check.
-- Clock: `created_at` in `[now − ttl_sec − 300, now + 300]`.
+  `seq ≤ last_rx_seq` and advances it only for a frame that passed every check. **Cold start:** when
+  `last_rx_seq[fp_rng]` is unknown (fresh install, wiped storage) it starts at `0`, and the clock window
+  below is then the only replay bound. A new key (re-pair) changes `fp_rng` and resets both counters.
+- Clock: `created_at` in `[now − ttl_sec − 30, now + 30]`. Deliberately narrower than LOC's ±300 s (§7.3):
+  LOC is stored and relayed, `RANGE` is direct-only with `ttl_sec ≤ 30`, so a wide window would only widen
+  the replay surface.
 
 ### R.4 Plaintext (big-endian)
 
@@ -680,17 +691,23 @@ Initiator A (Find open for B), responder B:
    as in r6 Find), `NISession.isSupported`. A creates a new `NISession`, sends `REQ(session_id S, token T_A)`
    and repeats it every **2 s** (new `msg_id` + `seq`, same `S` and `T_A`) until a RSP for `S` arrives or
    **15 s** after the first REQ (then: "UWB not available", Bluetooth/GPS radar continues).
-2. **B decides** (handles at most one REQ per friend per second; others ignored). B answers
-   `RSP(S, ACCEPT, T_B)` only if all hold: app in the foreground, `NISession.isSupported`, A is a paired friend,
-   and B's **responder consent** for A (open question Q1, proposed default: B has "Share location nearby" ON
-   for A, i.e. B already lets A see where B is). Otherwise `RSP(S, decline, no token)`. On accept B creates a
-   new `NISession` and runs it with `T_A`. A newer REQ from A with another `S` replaces B's session for A.
+2. **B decides** (`responderOnReq`, vectors `responder`):
+   - app not in the foreground, or a REQ from A was handled less than **1 s** ago → ignore (no reply);
+   - a retry of the session B already accepted for A (same `S`) → re-send the same RSP (new `msg_id` + `seq`),
+     no new `NISession`;
+   - no `NISession.isSupported`, or no **responder consent** for A (Q1) → `RSP(S, decline, no token)`;
+   - B already runs **3** sessions with other friends → decline;
+   - otherwise `RSP(S, ACCEPT, T_B)`: B creates a new `NISession` and runs it with `T_A`. A newer REQ from A
+     with another `S` replaces B's session for A.
+   While a session runs B shows a "UWB with <name>" indicator for the whole session, which cannot be
+   dismissed while it runs.
 3. **A on RSP** for its pending `S` within 15 s: ACCEPT → run NI with `T_B`; decline → stop retrying, show
    "UWB not available with <name>" once. RSP for another/unknown `S` or after 15 s → ignore
    (`initiatorOnMessage` vectors).
-4. **STOP(S)** — sent once, best effort, by either side on Find close, app background, unpair, consent
-   withdrawal or B turning sharing OFF; the receiver invalidates its `NISession` for `S`. NI's own peer-lost /
-   timeout also ends the session; a peer that vanished needs no STOP.
+4. **STOP(S)** — sent once, best effort, by either side on Find close, app background, **screen lock**,
+   unpair, consent withdrawal or B turning sharing OFF; the receiver invalidates its `NISession` for `S`
+   (`responderStop`; background / lock ends every session). NI's own peer-lost / timeout also ends the
+   session; a peer that vanished needs no STOP.
 5. Tokens live only in RAM for one session; every REQ uses a fresh `NISession` (fresh token) and `S`.
    Received tokens are unarchived with `NSKeyedUnarchiver.unarchivedObject(ofClass: NIDiscoveryToken.self, …)`
    (secure coding, single allowed class) only **after** AEAD and every rule above passed.
@@ -707,23 +724,33 @@ Initiator A (Find open for B), responder B:
 
 | Threat | Result | Mitigation / residual |
 |---|---|---|
-| Unpaired attacker forges REQ/RSP | Cannot: pairwise AES-GCM key from QR-authenticated X25519 keys. | — |
-| Replay of a captured REQ/RSP | Dropped: persisted `seq`, clock window, RSP must match a pending `S` within 15 s. | — |
+| Unpaired attacker forges REQ/RSP | Cannot: pairwise AES-GCM key from QR-authenticated X25519 keys; unknown `src_id` → drop. | — |
+| Paired friend A spoofs friend C | Cannot: the key comes from the frame's `src_id`, which is in the AAD. | No signature needed (§R.3). |
+| Replay of a captured REQ/RSP/STOP | Dropped: persisted `seq`, ±30 s clock window, RSP must match a pending `S` within 15 s. | After a storage wipe (`last_rx_seq` = 0) only the ±30 s window bounds replay. |
+| Low-order peer key | All-zero X25519 output rejected before HKDF. | Vector `zero_shared`. |
 | Header tampering (type, ids, ttl, hops) | AEAD fails (header is AAD) or header rule drops it. | — |
 | Relay / extend range | `max_hops = 0`, relays never enqueue; NI itself only ranges over a few tens of metres. | — |
 | Passive observer | Sees cleartext `src_id`, `dst_id`, `type = 0x08` and length (leaks "two iPhones started UWB"), as for LOC (§7.3 linkability). Token, `session_id`, flags encrypted. | Accepted, same class as LOC. Padding is open question Q3. |
 | Token as a tracking id | Token is per NI session and encrypted; never reused or stored. | — |
 | Malicious paired friend | Gets precise distance (+ direction on some phones) only while B is in the foreground and has consented (Q1); B can STOP at any time; it already sees B's GPS via LOC when sharing is ON. | Responder consent rule (Q1); visible "UWB with <name>" indicator on B while a session runs. |
-| DoS / battery (REQ flood) | B handles ≤ 1 REQ per friend per second, one session per friend, foreground only. | — |
+| DoS / battery (REQ flood) | B handles ≤ 1 REQ per friend per second, one session per friend, at most 3 sessions, foreground only, STOP on lock. | Vectors `responder`. |
 | Malformed token → unarchiver attack | Only after AEAD from a paired friend; `token_len ≤ 420`; secure coding with a single class. | — |
 | Key compromise | No forward secrecy (static X25519, as LOC); a leaked key lets an attacker spoof `RANGE` from that friend until re-pair. | Accepted as for LOC; re-pair rotates keys. |
 | Android / old iOS builds | §5.1 already drops unknown types; relays drop it; no behaviour change. | Interop test in step 2. |
 
 ### R.8 Open questions (human lead)
 
-- **Q1 responder consent:** proposed "B has Share location nearby ON for A" (no new prompt). Alternative:
-  B must also have Find open for A (both ends opt in; fewer sessions, worse UX), or an explicit per-friend
-  "Allow precise finding" toggle.
-- **Q2 camera assistance** (iOS 16+, ARKit, needed for direction on many 14/15 Pro peer sessions): stays OFF;
-  enabling it is a privacy/product decision (camera use while Find is open).
-- **Q3 padding** the token to 420 bytes to hide the token length (costs ~120 B per frame); proposed: no.
+Recommendations from the security review (teodor-mistral, R8–R10) are included.
+
+- **Q1 responder consent.** Recommended: B has "Share location nearby" ON for A **and** a per-friend
+  "Allow precise finding" switch in A's row, which can be OFF while GPS sharing stays ON. This is a switch,
+  not a prompt at REQ time, so people are not trained to tap Allow. UWB is a different disclosure from GPS:
+  it is metre-precise and, with direction, points at a person. Also recommended: the whole-session
+  indicator, the cap of 3 sessions, and STOP on screen lock, all already written into §R.5. Rejected
+  alternative: B must also have Find open for A (fewer sessions, but a worse experience).
+- **Q2 camera assistance** (iOS 16+, ARKit, needed for direction on many 14/15 Pro peer sessions).
+  Recommended: **NOT in v1**, a scope entry rather than a deferred decision. If it is ever enabled, it is
+  per session, opt-in on **both** phones, with an explicit "point your camera" UI, and never automatic.
+- **Q3 padding.** Recommended: no padding. The cleartext type and ids already reveal that A and B are
+  ranging. If the 420-byte cap ever binds, round the plaintext length up to a multiple of 32 rather than
+  padding it fully.
