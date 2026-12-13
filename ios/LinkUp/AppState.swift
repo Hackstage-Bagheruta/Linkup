@@ -570,8 +570,13 @@ final class AppState: ObservableObject {
     func serverExactCounts(for id: Data) -> IssueReportState? { serverReportStates[id] }
 
     /// The LOW-6 state of a report as this phone computed it from **verified frames** (nil = never seen).
-    func issueReportStoreState(for id: Data) -> IssueReportState? {
-        issueReportStore.state(id: id, now: UInt32(Date().timeIntervalSince1970))
+    ///
+    /// - Parameter now: the clock the TTL is evaluated against. Defaults to the wall clock, so UI callers are
+    ///   unchanged; tests pass the round's own `t`, because a fixture created at a fake timestamp otherwise reads as
+    ///   `.expired` against real time (LOW-6 TTLs are 1 200–10 800 s) and the assertion would test the calendar
+    ///   instead of the frame. `resolved` is terminal, which is why only the non-terminal states moved with the clock.
+    func issueReportStoreState(for id: Data, now: UInt32? = nil) -> IssueReportState? {
+        issueReportStore.state(id: id, now: now ?? UInt32(Date().timeIntervalSince1970))
     }
     // HEAT-2 crowd heatmap (docs/spec/HEAT.md)
     /// Fixed Nibiru zones (fixtures/map/heat_zones.json), nil if the resource is missing.

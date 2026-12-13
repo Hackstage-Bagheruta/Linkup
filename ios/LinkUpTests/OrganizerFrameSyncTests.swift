@@ -22,6 +22,14 @@ import XCTest
 //     -only-testing:LinkUpTests/AnnouncementsTests \
 //     -only-testing:LinkUpTests/LogV1Tests
 
+// Two traps this file used to fall into, kept as comments because both looked like product bugs on the Mac:
+//   * `issueReportStoreState(for:)` evaluates the LOW-6 TTL. Called without `now:` it uses the WALL clock, so a
+//     fixture created at a fake `t` is already `.expired` in real time (TTLs are 1 200–10 800 s). Every call site
+//     here passes the round's own `t`; the accessor's default stays the wall clock for UI callers.
+//   * `sendIssueReport` needs a fix at most 120 s old (§5). A second report at `t + 600` therefore needs its own
+//     `handleLocationFix`, otherwise the call returns `.failure(.unavailable(.noFix))` and a `try ... .get()` turns
+//     that into an opaque "caught error" instead of a named expectation — no `.get()` in the outbox test any more.
+//
 /// A stub of the whole device transport: records what the app did and answers what the test needs. The app is driven
 /// through its real state machine (`AppState`), never through a re-implementation of it.
 private final class StubOrganizerTransport: OrganizerDeviceTransport {
@@ -42,6 +50,9 @@ private final class StubOrganizerTransport: OrganizerDeviceTransport {
     let installBearer: String
 
     private(set) var enrollCalls = 0
+    /// Every `POST /device/v1/frames` the app made, including the ones that threw. The outbox tests assert on it so a
+    /// second, unintended round (a stray foreground tick) is caught by name instead of quietly bumping `attempts`.
+    private(set) var postAttempts = 0
     private(set) var postedFrames: [Data] = []
     private(set) var activeSinceCalls: [UInt32] = []
     private(set) var announcementSinceCalls: [UInt32] = []
@@ -58,6 +69,7 @@ private final class StubOrganizerTransport: OrganizerDeviceTransport {
     }
 
     func postFrame(_ frame: Data) async throws -> PostFrameResponse {
+        postAttempts += 1
         if case let .rejectFrame(reason) = mode { return PostFrameResponse(accepted: false, reason: reason) }
         try failIfNeeded()
         postedFrames.append(frame)
@@ -652,11 +664,19 @@ final class OrganizerFrameSyncTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_797_100_000)
         app.handleLocationFix(fix(festivalSpot, at: now), now: now)
         let medical = try XCTUnwrap(IssueReportCategory.category(code: 1))
-        _ = try app.sendIssueReport(category: medical, now: now).get()
+        // Deliberately no `try ... .get()` in this test: on a `.failure` it throws out of the test and XCTest reports
+        // an opaque `caught error: unavailable(...)` with no line pointing at the real expectation. `guard case` +
+        // `XCTFail` keeps every expectation named and cannot hide a second problem behind the first.
+        guard case let .success(firstFrame) = app.sendIssueReport(category: medical, now: now) else {
+            return XCTFail("the fixture needs a successful report at t (fresh fix, in the bbox, not rate limited)")
+        }
         let t = UInt32(now.timeIntervalSince1970)
+        XCTAssertEqual(transport.postAttempts, 0, "no round has run yet, so nothing reached the transport")
 
         await app.flushDeviceOutbox(transport: transport, now: t)
+        XCTAssertEqual(transport.postAttempts, 1, "exactly one attempt: no stray foreground round hit the stub")
         XCTAssertEqual(app.deviceOutboxCount, 1, "offline keeps everything queued")
+        XCTAssertEqual(app.deviceOutboxEntries.first?.id, firstFrame.msgId.hexString, "queued under the report's msg_id")
         XCTAssertEqual(app.deviceOutboxEntries.first?.attempts, 1)
         XCTAssertEqual(app.deviceOutboxEntries.first?.nextAttemptAt, t + 30, "§11 first rung")
         XCTAssertEqual(app.deviceOutboxEntries.first?.lastError, "offline")
@@ -665,19 +685,30 @@ final class OrganizerFrameSyncTests: XCTestCase {
         transport.mode = .rejectFrame("expired")
         await app.flushDeviceOutbox(transport: transport, now: t + 30)
         XCTAssertEqual(app.deviceOutboxCount, 0, "accepted:false / 400 drops the entry")
+        XCTAssertEqual(transport.postAttempts, 2)
 
         // A refused bearer makes the next round enroll again (the enrolling flag is cleared).
+        // The second report needs its OWN fresh fix: LOW-6 §5 accepts a fix at most 120 s old, and this one is at
+        // t + 600 — reusing the t fix here would make `sendIssueReport` return `.failure(.unavailable(.noFix))` and
+        // throw out of the test, which is what took this test down before. §4.1 still allows the report itself
+        // (|Δt| = 600 s is not inside the 600 s window).
         transport.mode = .unauthorized
-        let second = try app.sendIssueReport(category: medical, now: now.addingTimeInterval(600)).get()
+        let later = now.addingTimeInterval(600)
+        app.handleLocationFix(fix(festivalSpot, at: later), now: later)
+        guard case let .success(second) = app.sendIssueReport(category: medical, now: later) else {
+            return XCTFail("§4.1 allows a report at t+600 and a fresh fix was just recorded for it")
+        }
         await app.flushDeviceOutbox(transport: transport, now: t + 600)
         XCTAssertEqual(app.deviceOutboxEntries.first?.id, second.msgId.hexString)
         XCTAssertEqual(app.deviceOutboxEntries.first?.lastError, "unauthorized")
+        XCTAssertEqual(transport.postAttempts, 3, "the 401 kept the entry instead of retrying in a loop")
 
         transport.mode = .accept
         transport.enrolledAlready = true
         let before = transport.enrollCalls
         await app.runOrganizerSyncRound(now: Date(timeIntervalSince1970: TimeInterval(t + 1_000)))
         XCTAssertEqual(transport.enrollCalls, before + 1, "exactly one new enroll")
+        XCTAssertEqual(transport.postAttempts, 4, "and exactly one more post: the queued frame")
         XCTAssertEqual(app.deviceOutboxCount, 0, "then the queued frame goes through")
     }
 
@@ -748,7 +779,8 @@ final class OrganizerFrameSyncTests: XCTestCase {
         )
         await app.refreshActiveReports(transport: transport, now: t + 180)
         XCTAssertNil(app.issueReportPins.first { $0.id == frame.msgId }, "the verified RESOLVE frame ends the report")
-        XCTAssertEqual(app.issueReportStoreState(for: frame.msgId)?.status, .resolved, "state comes from the frame")
+        XCTAssertEqual(app.issueReportStoreState(for: frame.msgId, now: t + 180)?.status, .resolved,
+                       "state comes from the frame (evaluated on the round's clock, not the wall clock)")
         XCTAssertTrue(app.pendingResolutionHints.isEmpty, "the hint clears once the frame verifies")
         XCTAssertEqual(defaults.integer(forKey: "linkup.org.reportsSince.v1"), Int(t + 180),
                        "and the cursor advances again on the server clock")
@@ -780,7 +812,8 @@ final class OrganizerFrameSyncTests: XCTestCase {
         )
         await app.refreshActiveReports(transport: transport, now: t + 20)
         XCTAssertNotNil(app.issueReportPins.first { $0.id == frame.msgId }, "a forged RESOLVE hides nothing")
-        XCTAssertEqual(app.issueReportStoreState(for: frame.msgId)?.status, .active, "and applies nothing")
+        XCTAssertEqual(app.issueReportStoreState(for: frame.msgId, now: t + 20)?.status, .active,
+                       "and applies nothing (evaluated on the round's clock, not the wall clock)")
         XCTAssertTrue(app.pendingResolutionHints.isEmpty)
 
         // A row the desk is still working on, plus an unknown lifecycle value: dropped, never guessed (review N4).
