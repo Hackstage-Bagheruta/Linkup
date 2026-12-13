@@ -164,6 +164,9 @@ object ReleaseWording {
             "Nothing is recorded or uploaded."
     const val SCAN_QR_CAMERA_DENIED_SETTINGS =
         "Camera is off for LinkUp \u2013 allow it in Settings, or paste an invite link on the previous screen."
+    // QR-PAIR-FIX: the camera session failed to start (was a silent black preview).
+    const val SCAN_QR_CAMERA_FAILED =
+        "The camera couldn't start. Close this screen and try again, or paste an invite link on the previous screen."
     const val SCAN_QR_TRY_AGAIN = "Try again"
     const val SCAN_QR_OPEN_SETTINGS = "Open settings"
     // AUDIT-3: v1 QR and own-QR import policy (QrScanPolicy).

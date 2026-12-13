@@ -578,6 +578,14 @@ class RelayEngine(
         }
     }
 
+    /**
+     * QR-PAIR-FIX (iOS `RelayEngine.removeQueuedFrame`): drops one of our own queued frames, e.g. a FRIEND_REQ
+     * the user cancelled or that a crossed scan retired, so it cannot reach the peer later and open a prompt
+     * nobody answers. The msg_id stays in the seen-set. Returns true when a frame was removed.
+     */
+    @Synchronized
+    fun removeQueuedFrame(msgId: Bytes8): Boolean = outboundQueue.remove(msgId) != null
+
     @Synchronized
     fun outboundQueueSize(nowSec: Long = clockSec()): Int {
         pruneOutboundLocked(nowSec)

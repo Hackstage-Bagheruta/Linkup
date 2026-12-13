@@ -144,6 +144,8 @@ private final class HeadingMonitor: NSObject, CLLocationManagerDelegate {
 enum QRScanSuccess: Equatable, Sendable {
     case pairedFriend(PairedFriend)
     case pairingRequested(peerDisplayName: String)
+    /// QR-PAIR-FIX: the scanned friend's own request to us is already on screen; no second request is sent.
+    case pairingAlreadyInProgress(peerDisplayName: String)
     case addedOrganizerKey(keyId: UInt8, label: String)
     /// AUDIT-2 (e9d18722): scanned organizer key staged until the attendee confirms it.
     case organizerKeyNeedsConfirmation(label: String)
@@ -154,6 +156,8 @@ enum QRScanSuccess: Equatable, Sendable {
             return "Added \(friend.displayName) as a friend."
         case .pairingRequested(let peerDisplayName):
             return "Sending friend request to \(peerDisplayName)…"
+        case .pairingAlreadyInProgress(let peerDisplayName):
+            return "\(peerDisplayName) is already adding you. Compare the code on both phones."
         case let .addedOrganizerKey(_, label):
             // 30f6662a: no key number on release screens.
             return "Added organizer: \(label)."
@@ -2224,8 +2228,17 @@ final class AppState: ObservableObject {
                 .first(where: { $0.id == frame.srcId })
                 .map { (ik: $0.ed25519PublicKey, xpk: $0.x25519PublicKey) }
             let ts = now.map(UInt32.init) ?? UInt32(Date().timeIntervalSince1970)
+            let outboundBeforeReq = pairingEngine.outboundSession
             switch pairingEngine.handleIncomingFriendReq(frame, existingFriendKeys: existingKeys, now: ts) {
             case let .promptAndSendAck(prompt, ackFrame):
+                // QR-PAIR-FIX crossed scans: the engine answered the peer's request and retired ours, so our
+                // own FRIEND_REQ must not leave later and open a second prompt on the peer.
+                if let retired = outboundBeforeReq,
+                   retired.peerUserId == frame.srcId,
+                   pairingEngine.outboundSession == nil {
+                    relayEngine.removeQueuedFrame(msgId: retired.reqMsgId)
+                    activeInitiatorPairing = nil
+                }
                 relayEngine.originate(ackFrame, now: UInt64(ackFrame.createdAt))
                 // PAIR-ACK (field bug fe31fd99 / 362c3875): at this instant the responder usually has never
                 // scanned the initiator, so `notifyNewEligibleFrame` had nothing to connect to and the ACK sat
@@ -2950,12 +2963,22 @@ final class AppState: ObservableObject {
     func confirmInitiatorSAS(now: UInt32? = nil) {
         guard let confirmFrame = try? pairingEngine.confirmOnInitiator(now: now) else { return }
         relayEngine.originate(confirmFrame, now: UInt64(confirmFrame.createdAt))
-        bleManager.notifyNewEligibleFrame(for: confirmFrame.dstId)
+        // QR-PAIR-FIX: same one-shot situation as the responder's FRIEND_ACK/RECEIPT (PAIR-ACK): the 60 s SAS
+        // window is all A has, so the first FRIEND_CONFIRM gets the urgent IDENTITY-connect window too.
+        bleManager.requestUrgentDelivery(
+            for: confirmFrame.dstId,
+            windowSeconds: TimeInterval(PairingEngine.friendConfirmTTLSec)
+        )
         activeInitiatorPairing = pairingEngine.outboundSession
         updatePairingTimerState()
     }
 
     func cancelInitiatorPairing() {
+        // QR-PAIR-FIX: a cancelled request must not still reach the peer later and open a prompt there
+        // that nobody on this phone will answer.
+        if let session = pairingEngine.outboundSession {
+            relayEngine.removeQueuedFrame(msgId: session.reqMsgId)
+        }
         pairingEngine.cancelOutboundPairing()
         activeInitiatorPairing = nil
         updatePairingTimerState()
@@ -3118,6 +3141,29 @@ final class AppState: ObservableObject {
                     errorMessage = message
                     return .failure(QRScanError(message: message))
                 }
+                switch pairingEngine.scanDecision(peerUserId: userId, token: token) {
+                case .alreadyResponding:
+                    // QR-PAIR-FIX: the friend's request is already on screen; answering it pairs both ways.
+                    let success = QRScanSuccess.pairingAlreadyInProgress(peerDisplayName: friendName)
+                    statusBanner = success.message
+                    return .success(success)
+                case .alreadyWaiting:
+                    // QR-PAIR-FIX: same QR scanned twice. Restarting would orphan the first request (its
+                    // FRIEND_ACK dropped as unknown_req, the second request dropped as prompt_busy).
+                    bleManager.requestUrgentDelivery(
+                        for: userId,
+                        windowSeconds: TimeInterval(PairingEngine.outboundAckTimeoutSec)
+                    )
+                    let success = QRScanSuccess.pairingRequested(peerDisplayName: friendName)
+                    statusBanner = success.message
+                    return .success(success)
+                case .start:
+                    break
+                }
+                // A dead or superseded request (older QR, other friend) must not leave after the new one.
+                if let previous = pairingEngine.outboundSession {
+                    relayEngine.removeQueuedFrame(msgId: previous.reqMsgId)
+                }
                 let (reqFrame, pending) = try pairingEngine.startOutboundPairing(
                     peerUserId: userId,
                     peerDisplayName: friendName,
@@ -3127,7 +3173,14 @@ final class AppState: ObservableObject {
                     ownName: displayName
                 )
                 relayEngine.originate(reqFrame, now: UInt64(reqFrame.createdAt))
-                bleManager.notifyNewEligibleFrame(for: userId)
+                // QR-PAIR-FIX: the initiator usually has not IDENTITY-read the responder yet either, so the
+                // ordinary nudge found no peripheral and the request waited behind the 5 s unknown-peer
+                // backoff / crowd throttle while A's 30 s FRIEND_ACK timer ran ("The other person needs to
+                // update or scan your QR."). Same urgent window the responder already uses for FRIEND_ACK.
+                bleManager.requestUrgentDelivery(
+                    for: userId,
+                    windowSeconds: TimeInterval(PairingEngine.outboundAckTimeoutSec)
+                )
                 activeInitiatorPairing = pending
                 pairingStatusBanner = nil
                 updatePairingTimerState()
