@@ -115,7 +115,12 @@ class VenueSelectionTest {
     @Test
     fun selectorGuardsNonFiniteGpsAndInvalidBbox() {
         val fallback = VenueCatalogDocument.fallbackDefault()
-        assertEquals(listOf("nibiru", "halo"), fallback.venues.map { it.id })
+        // Derived from the fixture, not a remembered list: the fallback is what the app runs on when
+        // the asset is missing, so it must declare exactly the fixture's venues in fixture order.
+        val fixtureIds = JSONObject(resolveRepoFile("fixtures/map/venues.json").readText(Charsets.UTF_8))
+            .getJSONArray("venues")
+            .let { arr -> (0 until arr.length()).map { arr.getJSONObject(it).getString("id") } }
+        assertEquals(fixtureIds, fallback.venues.map { it.id })
         assertTrue(fallback.venues[0].hasHeatmap)
         assertFalse(fallback.venues[1].hasHeatmap)
 
