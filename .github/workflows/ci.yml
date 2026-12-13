@@ -126,7 +126,7 @@ jobs:
       # certifying a stub. It mutates sources while it runs, so it gets its own step (never parallel with another
       # suite) and restores every file byte-for-byte; the tree is re-hashed at the end.
       - run: node --test tools/vector_dependency.test.mjs
-      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/radar/indoor_fix.test.mjs core/radar/rssi_est.test.mjs core/radar/walk.test.mjs core/radar/compass.test.mjs core/netloc/netloc.test.mjs
+      - run: node --test core/signal/signal.test.mjs core/signal/windowed_hll.test.mjs core/signal/cal2_rssi.test.mjs core/meet/meet_link.test.mjs core/meet/pin_link.test.mjs core/radar/radar3.test.mjs core/radar/radar6.test.mjs core/radar/fuse.test.mjs core/radar/warmth.test.mjs core/radar/assist.test.mjs core/radar/indoor_fix.test.mjs core/radar/rssi_est.test.mjs core/radar/walk.test.mjs core/radar/compass.test.mjs core/netloc/netloc.test.mjs
       - run: node --test core/heatmap/heatmap.test.mjs core/reports/report.test.mjs core/map/venues.test.mjs core/relay/relay.test.mjs core/reports/venue_bounds.test.mjs
       # v2 global grid (task 488d678a): privacy floor first, then the generated vectors, then the invariants.
       - run: node --test core/heatmap/grid.test.mjs
