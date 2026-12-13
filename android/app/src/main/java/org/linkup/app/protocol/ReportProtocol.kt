@@ -293,6 +293,24 @@ object ReportProtocol {
     fun inBounds(lat: Double, lon: Double): Boolean =
         lat.isFinite() && lon.isFinite() && inBounds(toMicro(lat), toMicro(lon))
 
+    /**
+     * 4a5e5911 (DECISION C): tightest containing venue id by selection_bbox area (row order tie-break),
+     * matching `core/reports/venue_bounds.mjs#resolveVenueId`.
+     */
+    fun resolveVenueId(latE6: Int, lonE6: Int): String? {
+        var bestId: String? = null
+        var bestArea = Long.MAX_VALUE
+        for (b in ReportConstants.VENUE_BOUNDS) {
+            if (!b.contains(latE6, lonE6)) continue
+            val area = (b.maxLonE6.toLong() - b.minLonE6.toLong()) * (b.maxLatE6.toLong() - b.minLatE6.toLong())
+            if (area < bestArea) {
+                bestArea = area
+                bestId = b.id
+            }
+        }
+        return bestId
+    }
+
     enum class ReportFixState {
         OK,
         NO_PERMISSION,

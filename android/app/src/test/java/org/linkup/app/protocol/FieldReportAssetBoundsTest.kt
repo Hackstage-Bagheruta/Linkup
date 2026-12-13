@@ -36,12 +36,13 @@ class FieldReportAssetBoundsTest {
         assertFalse("Before ensureLoaded, inBounds must fail closed", ReportProtocol.inBounds(44.4752, 26.069))
 
         val loaded = ReportConstants.ensureLoaded(app)
-        assertTrue("Merged asset map/venues.json must contain >= 2 venues", loaded.size >= 2)
+        assertTrue("Merged asset map/venues.json must contain >= 3 venues", loaded.size >= 3)
         val ids = loaded.map { it.id }.toSet()
         assertTrue("Expected nibiru in merged asset", ids.contains("nibiru"))
         assertTrue("Expected halo in merged asset", ids.contains("halo"))
+        assertTrue("Expected beach_please in merged asset", ids.contains("beach_please"))
 
-        // Every venue present in merged map/venues.json is accepted (including beach_please once added)
+        // Every venue present in merged map/venues.json is accepted
         for (b in loaded) {
             val midLatE6 = b.minLatE6 + (b.maxLatE6 - b.minLatE6) / 2
             val midLonE6 = b.minLonE6 + (b.maxLonE6 - b.minLonE6) / 2
@@ -49,6 +50,7 @@ class FieldReportAssetBoundsTest {
         }
         assertTrue("Nibiru center accepted", ReportProtocol.inBounds(43.964269, 28.642998))
         assertTrue("Sala Halo center accepted", ReportProtocol.inBounds(44.4752, 26.069))
+        assertTrue("Beach Please center accepted", ReportProtocol.inBounds(43.961921, 28.647915))
         assertFalse("Outside all venues rejected", ReportProtocol.inBounds(44.4268, 26.1025))
     }
 }

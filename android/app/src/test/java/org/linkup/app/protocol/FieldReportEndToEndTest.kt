@@ -181,21 +181,59 @@ class FieldReportEndToEndTest {
     }
 
     @Test
+    fun replaysReportVectorsBoundsIncludingBeachPlease() {
+        val candidates = listOf(
+            File("../../core/reports/traces/report_vectors.json"),
+            File("../core/reports/traces/report_vectors.json"),
+            File("core/reports/traces/report_vectors.json"),
+        )
+        val vectorsFile = candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate core/reports/traces/report_vectors.json")
+        val root = JSONObject(vectorsFile.readText(Charsets.UTF_8))
+        val bounds = root.getJSONArray("bounds")
+        assertTrue("Expected >= 4 bounds vectors", bounds.length() >= 4)
+        var sawBeachPlease = false
+        for (i in 0 until bounds.length()) {
+            val v = bounds.getJSONObject(i)
+            val id = v.getString("id")
+            val latE6 = v.getInt("lat_e6")
+            val lonE6 = v.getInt("lon_e6")
+            val exp = v.getJSONObject("expected")
+            val expInBounds = exp.getBoolean("in_bounds")
+            val expVenueId = if (exp.isNull("venue_id")) null else exp.getString("venue_id")
+            assertEquals("$id inBounds", expInBounds, ReportProtocol.inBounds(latE6, lonE6))
+            assertEquals("$id resolveVenueId", expVenueId, ReportProtocol.resolveVenueId(latE6, lonE6))
+            if (id == "report_inside_beach_please_ok") sawBeachPlease = true
+        }
+        assertTrue("Expected report_inside_beach_please_ok vector", sawBeachPlease)
+    }
+
+    @Test
     fun exactBboxEdgePointsAreInclusiveAndOneMicrodegreeOutsideIsRejected() {
-        for (bounds in ReportConstants.VENUE_BOUNDS) {
+        val allBounds = ReportConstants.VENUE_BOUNDS
+        for (bounds in allBounds) {
             // Exact 4 corners (inclusive)
-            assertTrue("${bounds.id} SW corner", ReportProtocol.inBounds(bounds.minLatE6, bounds.minLonE6))
-            assertTrue("${bounds.id} NE corner", ReportProtocol.inBounds(bounds.maxLatE6, bounds.maxLonE6))
-            assertTrue("${bounds.id} NW corner", ReportProtocol.inBounds(bounds.maxLatE6, bounds.minLonE6))
-            assertTrue("${bounds.id} SE corner", ReportProtocol.inBounds(bounds.minLatE6, bounds.maxLonE6))
+            assertTrue("${bounds.id} SW corner", bounds.contains(bounds.minLatE6, bounds.minLonE6))
+            assertTrue("${bounds.id} NE corner", bounds.contains(bounds.maxLatE6, bounds.maxLonE6))
+            assertTrue("${bounds.id} NW corner", bounds.contains(bounds.maxLatE6, bounds.minLonE6))
+            assertTrue("${bounds.id} SE corner", bounds.contains(bounds.minLatE6, bounds.maxLonE6))
+            assertTrue("${bounds.id} SW inBounds", ReportProtocol.inBounds(bounds.minLatE6, bounds.minLonE6))
+            assertTrue("${bounds.id} NE inBounds", ReportProtocol.inBounds(bounds.maxLatE6, bounds.maxLonE6))
             // Double-to-E6 roundtrip on exact edges matches toMicro
             assertTrue("${bounds.id} min edge double", ReportProtocol.inBounds(bounds.minLatE6 / 1e6, bounds.minLonE6 / 1e6))
             assertTrue("${bounds.id} max edge double", ReportProtocol.inBounds(bounds.maxLatE6 / 1e6, bounds.maxLonE6 / 1e6))
-            // 1 microdegree outside each edge
-            assertFalse("${bounds.id} south of minLat", ReportProtocol.inBounds(bounds.minLatE6 - 1, bounds.minLonE6))
-            assertFalse("${bounds.id} north of maxLat", ReportProtocol.inBounds(bounds.maxLatE6 + 1, bounds.maxLonE6))
-            assertFalse("${bounds.id} west of minLon", ReportProtocol.inBounds(bounds.minLatE6, bounds.minLonE6 - 1))
-            assertFalse("${bounds.id} east of maxLon", ReportProtocol.inBounds(bounds.maxLatE6, bounds.maxLonE6 + 1))
+            // 1 microdegree outside each edge is outside this venue's box (and outside union if no other venue covers it)
+            val outsidePoints = listOf(
+                bounds.minLatE6 - 1 to bounds.minLonE6,
+                bounds.maxLatE6 + 1 to bounds.maxLonE6,
+                bounds.minLatE6 to bounds.minLonE6 - 1,
+                bounds.maxLatE6 to bounds.maxLonE6 + 1,
+            )
+            for ((latE6, lonE6) in outsidePoints) {
+                assertFalse("${bounds.id} outside edge ($latE6,$lonE6)", bounds.contains(latE6, lonE6))
+                val coveredByOther = allBounds.any { it.id != bounds.id && it.contains(latE6, lonE6) }
+                assertEquals("${bounds.id} union edge ($latE6,$lonE6)", coveredByOther, ReportProtocol.inBounds(latE6, lonE6))
+            }
         }
     }
 
