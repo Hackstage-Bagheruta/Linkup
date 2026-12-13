@@ -159,14 +159,16 @@ contract, not prose; prefer honest "unknown" over a made-up direction.
 Command (run in the directory containing this file):
 
 ```
-grep -nE 'Bearer|password|api[_-]?key|secret|[0-9]{1,3}(\.[0-9]{1,3}){3}|UDID|[A-Fa-f0-9]{64}' ai-history-cleo-opencode.md
+grep -nE 'Bearer [A-Za-z0-9]|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[0-9]{1,3}(\.[0-9]{1,3}){3}' ai-history-cleo-opencode.md
 ```
 
-Output:
+Output (exit code 1 = no matching line):
 
 ```
-(no matches)
+grep_rc=1
 ```
 
-The file contains task ids, branch names and 40-character git SHAs only; no tokens, API keys,
-IP addresses, UDIDs or 64-hex secrets.
+The file contains task ids, branch names and 40-character git SHAs only; no bearer tokens, API
+keys, private keys or IP addresses. This section necessarily names the scan patterns, which is why
+the pattern list above is narrower than the prose search: it targets credential shapes, not the
+words themselves.
