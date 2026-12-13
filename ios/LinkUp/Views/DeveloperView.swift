@@ -66,6 +66,30 @@ struct DeveloperView: View {
                 Text("Debug-only out-of-band discovery-token exchange, one live NISession, distance in metres and an arrow only when the OS reported a direction. Uses no RANGE frame. See docs/ops/IOS-UWB-SPIKE.md.")
             }
 
+            // QR-MUTUAL-SCAN-FALLBACK (DEBUG, default OFF): the human lead's demo fallback. Sits next to the other
+            // debug switches, in its own section because it changes pairing behaviour rather than resetting a counter.
+            Section {
+                Toggle(isOn: $appState.qrMutualScanFallbackEnabled) {
+                    Label("Add from QR without the handshake", systemImage: "qrcode.viewfinder")
+                        .accessibilityIdentifier("developer.qrMutualScanFallback.label")
+                }
+                .accessibilityIdentifier("developer.qrMutualScanFallback")
+                LabeledContent("Pairing key", value: QRMutualScanFallback.defaultsKey)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(LUColor.textSecondary)
+            } header: {
+                Text("Pairing (debug)")
+            } footer: {
+                Text(
+                    "ON: scanning a v=2 LinkUp code adds the friend immediately from the keys the code already carries "
+                    + "(id, name, pk, ik), skipping FRIEND_REQ → FRIEND_ACK → SAS → FRIEND_CONFIRM. Both phones still "
+                    + "scan each other. No wire change and no new opcode; the friend is written by the same code the "
+                    + "handshake uses, so encryption, location and radar treat it identically. OFF by default: this "
+                    + "skips the proof that the other phone holds the keys, so it is a demo fallback, not a pairing "
+                    + "mode. Your own code, a v1 (keyless) code and a malformed code are still refused."
+                )
+            }
+
             Section("Demo & Diagnostic Tools") {
                 Button {
                     appState.resetPassiveCrowdCounter()
