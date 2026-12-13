@@ -1,6 +1,10 @@
 package org.linkup.app.protocol
 
+import android.content.Context
+import android.util.Log
+import org.json.JSONObject
 import org.linkup.app.signal.GeoMath
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -56,22 +60,8 @@ object ReportConstants {
     const val RESOLVE_TTL_SEC: Int = 21_600
     const val MAX_VOTE_TTL_SEC: Int = 3_600
 
-    // Inclusive festival bounds (MEET-1 §1 / LOW-6 §2.2 / SPEC_CHANGE #7415: venues.json selection_bbox)
-    const val MIN_LAT: Double = 43.945
-    const val MAX_LAT: Double = 43.985
-    const val MIN_LON: Double = 28.610
-    const val MAX_LON: Double = 28.665
-    const val MIN_LAT_E6: Int = 43_945_000
-    const val MAX_LAT_E6: Int = 43_985_000
-    const val MIN_LON_E6: Int = 28_610_000
-    const val MAX_LON_E6: Int = 28_665_000
-
-    // Sala Halo selection_bbox from fixtures/map/venues.json
-    const val HALO_MIN_LAT_E6: Int = 44_470_520
-    const val HALO_MAX_LAT_E6: Int = 44_479_880
-    const val HALO_MIN_LON_E6: Int = 26_062_339
-    const val HALO_MAX_LON_E6: Int = 26_075_661
-
+    // 4a5e5911 REPORT-3VENUES: multi-venue bounds loaded from venues.json (assets/map/venues.json
+    // on Android runtime via LinkUpApplication / FestivalMapView; fixtures/map/venues.json in JVM tests).
     data class VenueBoundsE6(
         val id: String,
         val minLatE6: Int,
@@ -83,10 +73,115 @@ object ReportConstants {
             latE6 in minLatE6..maxLatE6 && lonE6 in minLonE6..maxLonE6
     }
 
-    val VENUE_BOUNDS: List<VenueBoundsE6> = listOf(
-        VenueBoundsE6("nibiru", MIN_LAT_E6, MAX_LAT_E6, MIN_LON_E6, MAX_LON_E6),
-        VenueBoundsE6("halo", HALO_MIN_LAT_E6, HALO_MAX_LAT_E6, HALO_MIN_LON_E6, HALO_MAX_LON_E6),
-    )
+    private const val LOG_TAG = "LinkUpReports"
+    private const val VENUES_ASSET_PATH = "map/venues.json"
+
+    @Volatile
+    private var loadedVenueBounds: List<VenueBoundsE6>? = null
+
+    @Volatile
+    private var unitTestFallbackBounds: List<VenueBoundsE6>? = null
+
+    @Volatile
+    internal var disableUnitTestFallbackForTest: Boolean = false
+
+    val VENUE_BOUNDS: List<VenueBoundsE6>
+        get() = loadedVenueBounds ?: if (disableUnitTestFallbackForTest) emptyList() else loadUnitTestFallbackBounds()
+
+    /**
+     * Parses `venues.json` selection_bbox entries using [ReportProtocol.toMicro] (exact parity with
+     * `core/reports/report.mjs:88`). Throws [IllegalArgumentException] if JSON is empty, malformed,
+     * or contains zero valid venue selection_bbox entries.
+     */
+    fun parseVenueBounds(json: String): List<VenueBoundsE6> {
+        require(json.isNotBlank()) { "venues.json is empty" }
+        val root = try {
+            JSONObject(json)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("Malformed venues.json: ${e.message}", e)
+        }
+        val venues = root.optJSONArray("venues")
+            ?: throw IllegalArgumentException("Missing 'venues' array in venues.json")
+        val out = ArrayList<VenueBoundsE6>(venues.length())
+        for (i in 0 until venues.length()) {
+            val venue = venues.optJSONObject(i)
+                ?: throw IllegalArgumentException("Invalid venue entry at index $i")
+            val id = venue.optString("id", "").trim()
+            require(id.isNotEmpty()) { "Venue[$i] missing non-empty id" }
+            val bbox = venue.optJSONArray("selection_bbox")
+                ?: throw IllegalArgumentException("Venue '$id' missing selection_bbox")
+            require(bbox.length() >= 4) { "Venue '$id' selection_bbox must have 4 elements" }
+            val minLonE6 = ReportProtocol.toMicro(bbox.getDouble(0))
+            val minLatE6 = ReportProtocol.toMicro(bbox.getDouble(1))
+            val maxLonE6 = ReportProtocol.toMicro(bbox.getDouble(2))
+            val maxLatE6 = ReportProtocol.toMicro(bbox.getDouble(3))
+            require(minLatE6 <= maxLatE6 && minLonE6 <= maxLonE6) {
+                "Venue '$id' has inverted selection_bbox"
+            }
+            out.add(
+                VenueBoundsE6(
+                    id = id,
+                    minLatE6 = minLatE6,
+                    maxLatE6 = maxLatE6,
+                    minLonE6 = minLonE6,
+                    maxLonE6 = maxLonE6,
+                ),
+            )
+        }
+        require(out.isNotEmpty()) { "venues.json must define at least one venue selection_bbox" }
+        return out
+    }
+
+    /** Parses and caches venue bounds. Throws on invalid JSON and never caches an empty list. */
+    fun loadVenueBoundsFromJson(json: String): List<VenueBoundsE6> {
+        val parsed = parseVenueBounds(json)
+        loadedVenueBounds = parsed
+        return parsed
+    }
+
+    /** Loads from Android asset `map/venues.json` (throws on missing/malformed asset; never caches empty). */
+    fun loadFromAssetsOrThrow(context: Context): List<VenueBoundsE6> {
+        val appCtx = context.applicationContext ?: context
+        val json = appCtx.assets.open(VENUES_ASSET_PATH).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        return loadVenueBoundsFromJson(json)
+    }
+
+    /**
+     * Idempotent process-wide lazy loader for Android runtime (called by [org.linkup.app.LinkUpApplication]
+     * and [org.linkup.app.map.FestivalMapView]). On failure logs an error without coordinates and never
+     * caches an empty list so a later retry can succeed and `inBounds` fails closed.
+     */
+    fun ensureLoaded(context: Context): List<VenueBoundsE6> {
+        loadedVenueBounds?.let { return it }
+        return try {
+            loadFromAssetsOrThrow(context)
+        } catch (e: Exception) {
+            runCatching { Log.e(LOG_TAG, "venues_bounds_load_failed: ${e.javaClass.simpleName}") }
+            emptyList()
+        }
+    }
+
+    fun resetVenueBounds() {
+        loadedVenueBounds = null
+        disableUnitTestFallbackForTest = false
+    }
+
+    private fun loadUnitTestFallbackBounds(): List<VenueBoundsE6> {
+        unitTestFallbackBounds?.let { return it }
+        val json = readUnitTestVenuesJson() ?: return emptyList()
+        val parsed = parseVenueBounds(json)
+        unitTestFallbackBounds = parsed
+        return parsed
+    }
+
+    private fun readUnitTestVenuesJson(): String? {
+        val candidates = listOf(
+            File("../../fixtures/map/venues.json"),
+            File("../fixtures/map/venues.json"),
+            File("fixtures/map/venues.json"),
+        )
+        return candidates.firstOrNull { it.exists() }?.readText(Charsets.UTF_8)
+    }
 
     const val RATE_LIMIT_REPORTS: Int = 3
     const val RATE_LIMIT_WINDOW_SEC: Long = 600L
