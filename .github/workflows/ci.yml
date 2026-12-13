@@ -104,7 +104,7 @@ jobs:
       - run: python3 tools/map/build_map.py --check && python3 tools/map/test_build_map.py
       # VENUE-HALO + REPORT-3VENUES: venues.json (incl. the derived beach_please box) is generated,
       # so it needs the same --check drift gate as the other fixtures.
-      - run: python3 tools/map/build_venues.py --check && python3 tools/map/test_build_venues.py
+      - run: python3 tools/map/build_venues.py --check && python3 tools/map/test_build_venues.py && python3 tools/map/test_measure_venue_offset.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

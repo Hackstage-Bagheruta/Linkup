@@ -96,6 +96,59 @@ Result:
 
 ---
 
+### 3.4 The venue's DRAWN AREA is a sketch, and that is why we look "slightly outside" (MAP-VENUE-OFFSET, `d0ee0db8`)
+
+**Field report:** the phones are physically inside the hackathon building, and the map draws them outside the venue
+area.
+
+**What is measured (all numbers computed by `tools/map/measure_venue_offset.py`, pinned by
+`tools/map/test_measure_venue_offset.py`):**
+
+| Quantity | Value |
+|---|---|
+| `halo` centre | `44.476798, 26.062843` — a public-listing pin (bcc.dnsc.ro / mindtrip.ai), not a traced door |
+| `halo` drawn floor (`halo-floor` polygon) | **59.9 m x 40.0 m**, axis-aligned, centroid = the centre exactly |
+| Sketch area | **2 396 m²**, against the venue's **published 2 371 m²** indoor total (universum.ro; Romania Insider 2025): a 1.1 % match |
+| Half-extents | **29.9 m east-west, 20.0 m north-south** |
+| Admission box (`selection_bbox`) | **1 058 m x 1 040 m** — what reports, zones and the venue picker actually use |
+
+**The venue is bigger than the shape that represents it.** The published extent is 2 371 m² indoor **plus a
+2 000 m² terrace** — 4 371 m² against a sketch of 2 396 m², i.e. the drawing covers at most **55 %** of the
+venue. So there are points inside the venue that are necessarily outside the drawing, and no shift of the
+centre alone can fix that: the shape has to grow or be replaced by a traced footprint.
+
+**The mechanism, stated with those numbers.** The drawn area's *area* is sourced (it was sized from the published
+indoor total), but its *shape, orientation and position* are not: it is a 60 x 40 m rectangle around a listing pin,
+flagged `is_placeholder_location: true`. Its half-extent is only **20 m north-south**, so a person standing 25 m
+north of that pin — comfortably inside a 2 371 m² venue — is drawn **outside by 5.0 m**. That is exactly the
+"slightly outside" report, and it is reproducible as arithmetic
+(`python3 tools/map/measure_venue_offset.py --fix 44.477023,26.062843 --venue halo`).
+
+**The other two hypotheses, ruled out with numbers:**
+
+- **Datum error** — a wrong datum (Stereo70 vs WGS84) displaces by hundreds of metres or rotates the geometry; it
+  cannot leave the area matching the published area to 1.1 % while moving everything slightly.
+- **Raster-tile offset** — a misregistered satellite tile moves the *background picture*. The dot and the polygon
+  are computed in the same WGS84 space, so no tile offset can put a point outside a polygon drawn from the same
+  numbers. A tile offset can make the picture disagree with the outline; it cannot make the app call you "outside".
+
+**Why the centre was NOT moved by this task.** Correcting it needs one real coordinate; guessing a new centre would
+replace a known-invented shape with an unknown-invented one. The correction is arithmetic and takes one reading
+from inside the building:
+
+```
+python3 tools/map/measure_venue_offset.py --fix <lat,lon> --venue halo --at "main entrance"
+```
+
+If the fix is taken at a known point, the offset it prints *is* the correction; with two fixes at two known points
+the corrected centre is their midpoint (`test_a_second_known_fix_gives_the_corrected_centre_as_the_midpoint`).
+Once the real footprint (or two such fixes) exists, `tools/map/build_venues.py --halo-center <lon>,<lat>` and the
+`halo.geojson` builder regenerate the fixture, the vectors and both port catalogs in one step.
+
+**Invariant this task added:** admission stays `selection_bbox`. Shrinking admission to the drawn sketch — the
+tempting "fix" for this report — would start rejecting real reports from inside the building; the pinned test goes
+red if anyone does it.
+
 ## 4. Aerial / Satellite Imagery Options for Tracing
 
 - **ANCPI / Geoportal Romania Orthophoto (1:5,000):** Accessible for viewing via INSPIRE WMS/WMTS, but high-resolution orthophotos are **not openly licensed** for unrestricted app tracing or commercial/secondary redistribution without institutional clearance or fee-based licensing. **Not usable without license.**
