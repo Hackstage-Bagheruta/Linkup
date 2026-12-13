@@ -1,8 +1,8 @@
-# LinkUp Organizer Platform — spec v1.1
+# LinkUp Organizer Platform — spec v1.2
 
 Task: **`ca41bd00` ORG-SPEC** (this document). Sibling tasks: `d2fa3447` ORG-BACKEND, `f27a7b4e` ORG-WEB,
 `f0ff4363` ORG-IOS, `4971d189` ORG-ANDROID, `4bbac11d` ORG-REPORTS-SYNC.
-Branch: `docs/organizer-platform-spec`. Status: **v1.1 — implementation contract for four agents.**
+Branch: `docs/organizer-platform-spec`. Status: **v1.2 — implementation contract for four agents.**
 
 > **v1.1 supersedes the route surface of v1 (`e806092`) and is now the single source of truth.** The lead's
 > **frozen route list** (bus #7468) wins over the routes v1 had recovered from `CONTRACT v0`. §5 and §6 carry
@@ -10,6 +10,9 @@ Branch: `docs/organizer-platform-spec`. Status: **v1.1 — implementation contra
 > `/org/v1/whoami`, no `/org/v1/heat/{zone}`, no `/reports/{id}/resolve`, no `/reports/{id}/annotation` and no
 > `/device/v1/heatmap`. Every correction, and why, is itemised in
 > [Changes since `e806092`](#changes-since-e806092) so a reviewer reads the delta rather than the whole document.
+> **v1.2 adds one clarification and nothing else:** `status` (organizer workflow, writable) and `state` (LOW-6
+> lifecycle, read-only) are **different fields and both are correct** — `GET /org/v1/reports` returns both and the
+> desk shows both (§6.3). No route, DTO elsewhere, or wire byte changed.
 > LOW-6 semantics, retention, storage, the auth model and the do-not-log rule are carried forward — and where v1
 > had pinned a *different value* for one of those, it is corrected to the value the ruling states, listed in the
 > same delta section.
@@ -88,6 +91,8 @@ Venue (1) ──< Zone (0..63, 32 bundled today) ──< HeatLevel (organizer ov
 | Heat level | `0..4` or `unknown` (`0x0F`) | HEAT §4, `GET /heatmap` signed frame |
 | Announcement | `msg_id` (8 B) of the signed BCAST | SPEC §5.3/§5.4 |
 | Report | `report_id` = the REPORT frame's `msg_id` | **LOW-6** §2.2/§4 |
+| Report **`state`** (lifecycle) | `active` · `escalated` · `resolved` · `expired` — derived from the vote counts and the category TTL | **LOW-6** §4.4 — read-only, written by the network |
+| Report **`status`** (workflow) | `new` · `ack` · `resolved` · `dismissed` — did a human pick this report up | this doc §6.3 — the **only** field `PATCH /org/v1/reports/{id}` writes |
 | Vote | `(report_id, voter anon key)` — first vote wins | **LOW-6** §4.2 |
 | Resolution | `report_id`, signed by organizer `key_id` 1..8 | **LOW-6** §2.2/§2.3 |
 | Organizer key | `key_id` `1..8` | SPEC §7.2 (`org_keys.json`, max 8 keys) |
@@ -250,7 +255,10 @@ LOW-6 §6:
 ```
 
 - `lat`/`lon` are **6-decimal strings** (never floats — no binary drift between Node/Swift/Kotlin).
-- `status` ∈ `active | escalated | expired | resolved` (LOW-6 §4.4).
+- `status` ∈ `active | escalated | expired | resolved` (LOW-6 §4.4). **On this device route `status` is the
+  LOW-6 *lifecycle* and the name is frozen wire — do not rename it.** The desk surface (`GET /org/v1/reports`)
+  exposes that same value as `state` and keeps `status` for the organizer workflow (§6.3), so the two names are
+  deliberate, not a copy-paste error.
 - `frames` are the signed frames the server holds: the client **verifies and applies them exactly as if they
   arrived over BLE**, then may relay them. This is the convergence mechanism; counts become exact
   (`yes`/`no`) instead of the "~N" approximate BLE counts.
@@ -301,8 +309,8 @@ reachable from a desk session.
 |---:|---|---|---|---|---|
 | 1 | `POST` | `/org/v1/session` | log in, create session | `{"secret":"<desk password>"}` | `201 {"token","expires_at","username","role","key_id"}` — **the only place the session identity is returned** |
 | 2 | `DELETE` | `/org/v1/session` | log out | — | `204` |
-| 3 | `GET` | `/org/v1/reports` | desk feed | `?status=&category=&since=` | `200 {"reports":[…]}` — fields = §5.2 + `resolved_at`/`resolved_by` |
-| 4 | `PATCH` | `/org/v1/reports/{id}` | resolve / dismiss → signs a RESOLVE frame | `{"status":"resolved"\|"dismissed"}` | `200 {"id","status","frame_hex"?}` — **`{status}` is the body and the same `status` comes back** |
+| 3 | `GET` | `/org/v1/reports` | desk feed | `?status=&category=&since=` (`?status=` filters the **workflow** field) | `200 {"reports":[…]}` — every item carries **both** `state` (LOW-6 lifecycle, read-only) and `status` (organizer workflow) plus §5.2 fields + `resolved_at`/`resolved_by` (§6.3) |
+| 4 | `PATCH` | `/org/v1/reports/{id}` | organizer workflow: acknowledge / resolve / dismiss (resolve signs a RESOLVE frame) | `{"status":"ack"\|"resolved"\|"dismissed"}` | `200 {"id","status","frame_hex"?}` — **writes `status` only, never `state`** (§6.3) |
 | 5 | `GET` | `/org/v1/announcements` | published history | `?since=` | `200 {"announcements":[…]}` (§6.2) |
 | 6 | `POST` | `/org/v1/announcements` | publish a signed announcement | `{"kind","text","audience","priority"}` (§6.1) | `201 {"id","msg_id","kind","created_at","ttl_sec","frame_hex","audience","priority"}` |
 | 7 | `GET` | `/org/v1/heat` | current heat, desk view | — | `200 {"zones":[{"zone_id","name","level","updated_at","source"},…]}` |
@@ -319,6 +327,35 @@ reachable from a desk session.
 - `GET /org/v1/whoami` → the session identity comes from `POST /org/v1/session` and from nothing else (§3).
 - `GET /org/v1/heatmap` (the route is `/org/v1/heat`), `GET /org/v1/health`, `GET|POST /org/v1/users`, and any
   `{"action":…}` request body.
+
+### 6.3 `status` and `state` are two different fields — both are correct **[RULED]**
+
+A report on the desk carries **two independent fields**. They were being read as one conflict; they are not:
+`status` is the **organizer workflow**, `state` is the **LOW-6 lifecycle coming off the network**.
+
+| Field | Values | Written by | Source of truth | Mutable by the desk? |
+|---|---|---|---|---|
+| `state` | `active` · `escalated` · `resolved` · `expired` | the **network** (the frames) | LOW-6 §4.4 — derived from the vote counts and the category TTL | **No. Read-only.** A phone can escalate or expire a report with no desk action at all |
+| `status` | `new` · `ack` · `resolved` · `dismissed` | the **desk** | organizer workflow — has a human picked this up | **Yes**, via `PATCH /org/v1/reports/{id}` — and it is the **only** thing a PATCH changes |
+
+Rules:
+
+1. `GET /org/v1/reports` returns **both** fields on every item: `{"id", "state", "status", …}`.
+2. `PATCH /org/v1/reports/{id}` writes `status` and answers `{"id","status","frame_hex"?}`. It never writes,
+   derives or overrides `state`; `state` is recomputed from LOW-6 on every read.
+3. The two move independently, and the mixed combinations are legitimate: `status:"new"` with
+   `state:"escalated"` (nobody has picked it up yet, but the crowd confirmed it) or `status:"ack"` with
+   `state:"expired"` (acknowledged, then the TTL ran out). Neither is an error state.
+4. **`PATCH {"status":"resolved"}` is not the same event as `state:"resolved"`.** The first is the organizer's
+   decision, and it is what emits the signed RESOLVE frame; the second is the LOW-6 lifecycle value, which also
+   becomes `resolved` once that frame is applied by the phones and the server. They agree afterwards; they are not
+   the same field, and the desk must never write `state`.
+5. **The desk shows both.** A card carries the workflow chip (`New` / `Acknowledged` / `Resolved` / `Dismissed`)
+   **and** the lifecycle badge (`Escalated · confirmed` / `Expired` / `Active`), with distinct labels. Rendering
+   only one of them is exactly the bug this section exists to prevent — and a reviewer who sees only one state
+   word on a card should treat it as a defect, not as a wording preference.
+6. `?status=` on `GET /org/v1/reports` filters the **workflow** field. The frozen list has no `?state=` query
+   parameter: the lifecycle filter, if the desk offers one, is applied client-side on `state`.
 
 Details frozen regardless of the shape of a row:
 
@@ -476,7 +513,8 @@ SPEC §5.3; `BROADCAST_ID` matches `REPORT_CONSTANTS.broadcastId`.
 > and a **severity** field. Both are [SUPERSEDED] — ten numeric categories `0..9`, no severity (task `f27a7b4e`
 > ORG-WEB, §13).
 
-Status rules the desk must render exactly (LOW-6 §4.4, first match wins): `resolved` → `expired`
+Lifecycle rules the desk must render exactly in **`state`** (LOW-6 §4.4, first match wins — this is the read-only
+field of §6.3; the organizer's own `status` is separate): `resolved` → `expired`
 (`now ≥ created_at + TTL` **or** `no > yes + 1`; the reporter counts as one Yes) → `escalated`
 (`yes ≥ threshold`, i.e. **Confirmed**) → `active`. Only `active`/`escalated` show on the map; the desk shows
 `resolved`/`expired` behind a filter.
@@ -545,9 +583,9 @@ LOW-6 organizer capability. The prototype is the visual baseline; the mock servi
 | # | Screen / panel | Content | Route | Status |
 |---|---|---|---|---|
 | 1 | **Report map** (01) | zone polygons (`fixtures/map/nibiru.geojson`), dots by **numeric category `0..9`** icon, escalation styling, "~N" (BLE) vs exact counts (sync) | `GET /org/v1/reports`, `GET /org/v1/heat` | prototype exists — category rework needed |
-| 2 | **Incoming reports** (02) | list filtered by status (`active/escalated/resolved/expired`) and by **numeric** category; newest first | `GET /org/v1/reports` | prototype exists (filter must switch to numbers) |
-| 3 | **Report detail** | category label from LOW-6 §3, position (6 dp from `lat_e6`/`lon_e6`), `created_at`, exact `yes`/`no`, status, threshold, **Resolve/Dismiss**; **no annotation field, no severity** | `PATCH /org/v1/reports/{id}` | partial — annotation + severity removed |
-| 4 | **Escalations queue** | only `escalated` (Confirmed), oldest first — the operational hit list | `GET /org/v1/reports?status=escalated` | new |
+| 2 | **Incoming reports** (02) | list filtered by **workflow `status`** (`new/ack/resolved/dismissed`) and by **numeric** category; the LOW-6 lifecycle **`state`** (`active/escalated/expired`) is shown as a badge per row (§6.3); newest first | `GET /org/v1/reports` | prototype exists (filter + numeric categories + both fields) |
+| 3 | **Report detail** | category label from LOW-6 §3, position (6 dp from `lat_e6`/`lon_e6`), `created_at`, exact `yes`/`no`, threshold, **both** `state` badge (read-only lifecycle) **and** `status` chips (**Acknowledge/Resolve/Dismiss**); **no annotation field, no severity** | `PATCH /org/v1/reports/{id}` | partial — annotation + severity removed; both fields required |
+| 4 | **Escalations queue** | only `state == escalated` (Confirmed), oldest first — the operational hit list. Note it filters on the **lifecycle**, so the desk filters `state` client-side (§6.3 rule 6) while still showing `status` | `GET /org/v1/reports` | new |
 | 5 | **Announcement composer** (03) | `kind` `0x01` alert (text ≤200 UTF-8 bytes, live counter) or `0x02` stage_update (stage JSON ≤392 bytes); `audience` all/zones; `priority` 0..2; publish shows the signed frame id and state | `POST /org/v1/announcements` | prototype has a mock gateway |
 | 6 | **Announcement history** | what was published, when, by which `key_id`, `msg_id`, `frame_hex` | `GET /org/v1/announcements` | new |
 | 7 | **Heat panel** | zone list with the level the signed frame carries + freshness countdown (15 min). **Read-only**: an override is the uplink/operator action (`POST /organizer`), not a desk route | `GET /org/v1/heat` | new |
@@ -714,6 +752,7 @@ ruling restated. Nothing outside this list changed.
 | storage "RAM + one JSON file, no DB" (§4, §15.4) | SQLite **WAL** at `/var/lib/linkup-org/org.db` | ruling stated the storage/auth/retention model; v1 had pinned RAM-only, so the text was corrected to the stated model and cross-checked against `server/org/db.mjs` |
 | no retention numbers for reports/audit | reports **7 d**, audit **30 d** | ruling |
 | roles "read-only vs can-sign" | `organizer` \| `lead`, scrypt password hashes | ruling |
+| one `status` field, read as the LOW-6 lifecycle | **two** fields: `state` (LOW-6 lifecycle, read-only) and `status` (`new`/`ack`/`resolved`/`dismissed`, the only field `PATCH` writes); `GET /org/v1/reports` returns both and the desk shows both (§6.3) | lead ruling: they are different fields and both are correct, so a reviewer does not re-open the same question |
 | categories described in prose only | **numeric `0..9`**, with an explicit note that `organizer-web/` invents 5 string categories + a `severity` field and must be fixed | ruling: the desk front-end is wrong, the doc must be unambiguous |
 | audience/priority left open | `audience {kind:"all"\|"zones", zone_ids[]}`, `priority 0..2` | ruling body + shipped desk/backend |
 
@@ -737,6 +776,11 @@ above is the target, `server/org/` at `049339c` is not there yet):
 
 ## Changelog
 
+- **2026-12-13 — v1.2.** `status` and `state` separated: `status` = organizer workflow (`new`/`ack`/`resolved`/
+  `dismissed`, written only by `PATCH /org/v1/reports/{id}`), `state` = LOW-6 lifecycle (`active`/`escalated`/
+  `resolved`/`expired`, read-only, from the network). Both are returned by `GET /org/v1/reports`, the desk renders
+  both, `?status=` filters the workflow field, and the device route keeps LOW-6's frozen `status` name for the
+  lifecycle (§5.2, §6.3, §8.2, §10, delta table). No route, body or frame changed.
 - **2026-12-13 — v1.1.** Route surface rewritten to the lead's frozen list (bus #7468, ruling: the frozen list wins
   over `CONTRACT v0`): nine desk routes and four device routes, no `/login`, `/logout`, `/whoami`, `/heat/{zone}`,
   `/reports/{id}/resolve`, `/reports/{id}/annotation`, `/device/v1/heatmap`; announcements `{kind, text, audience,
