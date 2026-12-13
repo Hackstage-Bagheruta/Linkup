@@ -70,30 +70,31 @@ same modules the phones run (`core/heatmap/heatmap.mjs`, including the BLE path 
 node server/heatmap/verify_local_e2e.mjs
 ```
 
-Evidence, run 2026-12-13 on node v22.23.4 (linux/x64), branch `feat/heatmap-verify-local`:
+Evidence, run 2026-12-13 on node v22.23.4 (linux/x64), branch `fix/heat-reemit-effective` (re-run after
+HEAT-REEMIT-FIELD: `reemit_sec` in the body now equals `/health`):
 
 ```text
 PASS  1 GET /health                                        200 zone_count=32 key_id=1 reemit_sec=2
 PASS  2 POST /crowd rejects a bad signature                400 bad_signature
 PASS  3 POST /crowd accepts 3 signed uplinks (zone 0, level 3) 3x 204 from 198.51.1.10,198.51.2.10,198.51.3.10
 PASS  4 POST /crowd rate-limits one install (60 s)         429 rate_limited
-PASS  5 GET /heatmap returns the signed snapshot           200 frame=126 B snapshot_at=1797122199 (252 hex chars) [divergence: /health reemit_sec=2 vs body 90]
-PASS  6 frame verifies as the phones verify it             ok key_id=1 kind=0x06 zone0=3 msg_id=98496fdbbdc8b004 src_id=21fe31dfa154a261
-PASS  7 hop-1 and hop-2 relay stay verifiable (the BLE path) hop1=ad142d4ab98e99dc hop2=+30fe7a216333d8c2 bytes=134/142 hop3 refused
+PASS  5 GET /heatmap returns the signed snapshot           200 frame=126 B snapshot_at=1797122583 (252 hex chars) reemit_sec=2 == /health
+PASS  6 frame verifies as the phones verify it             ok key_id=1 kind=0x06 zone0=3 msg_id=96074371ab7f6835 src_id=21fe31dfa154a261
+PASS  7 hop-1 and hop-2 relay stay verifiable (the BLE path) hop1=d1a613021b929d09 hop2=+82c4c3042d46fefd bytes=134/142 hop3 refused
 PASS  8 an offline phone applies the relayed frame         applied zone0=3 hop=1; replay ignored (not_newer)
 PASS  9 an empty org_keys.json (Release, AUDIT-1) rejects the frame dropped with unknown_key_id, as AUDIT-1 predicts
-PASS 10 the snapshot is cached for reemit_sec, then re-signed cached within 2s, new msg_id=f28a903a4457a74b snapshot_at=1797122202
+PASS 10 the snapshot is cached for reemit_sec, then re-signed cached within 2s, new msg_id=610155ee80e72c4b snapshot_at=1797122585
 PASS 11 the frame expires after ttl_sec=300               valid at snapshot_at+300, expired at +301
 PASS 12 POST /organizer overrides a zone in the next snapshot 403 without bearer; zone0 3 -> 4 immediately (cache invalidated)
 
-12/12 steps passed on node 22.23.4 (linux/x64), server pid 213754 closed
+12/12 steps passed on node 22.23.4 (linux/x64), server pid 392203 closed
 ```
 
 Shipped suites, same revision:
 
 ```text
-$ node --test server/heatmap/server.test.mjs   # tests 20  pass 20  fail 0
-$ node --test core/heatmap/heatmap.test.mjs    # tests  9  pass  9  fail 0
+$ node --test server/heatmap/server.test.mjs   # tests 23  pass 23  fail 0
+$ node --test core/heatmap/heatmap.test.mjs    # tests 10  pass 10  fail 0
 ```
 
 What this proves: upload `204`, `GET /heatmap` `200` with the exact 7-key body from
@@ -106,11 +107,17 @@ table above.
 
 Findings from the run:
 
-- **`reemit_sec` divergence (cosmetic, filed as its own task):** `GET /heatmap` always reports the constant
-  `90` (`HeatmapAggregator.buildSignedSnapshot`), while `GET /health` reports the configured
-  `HEAT_REEMIT_SEC`. The clients gate their fetch on `HeatConstants.reemitSec` / the Android constant and
-  never read the response field, so there is no user-visible effect today; it only misleads an operator who
-  changes the knob.
+- **`reemit_sec` divergence — FIXED in HEAT-REEMIT-FIELD (`fix/heat-reemit-effective`).** The first run of this
+  script reported `[divergence: /health reemit_sec=2 vs body 90]`: `GET /heatmap` always returned the constant
+  90 because `HeatmapAggregator.buildSignedSnapshot()` hardcoded `HEAT_CONSTANTS.reemitSec`, while `/health`
+  reported the configured `HEAT_REEMIT_SEC`. The aggregator now takes `reemitSec` as an explicit argument (the
+  server passes its effective value, the default stays 90), so step 5 asserts
+  `reemit_sec == /health == HEAT_REEMIT_SEC` and prints no divergence. `reemit_sec` is envelope metadata and is
+  **not** in the signed preimage (38 B header + payload), so `frame_hex`/`frame_b64` are byte-identical for the
+  same inputs and the phones verify the frame unchanged. Nothing changed for the clients: they gate their fetch
+  on `HeatConstants.reemitSec` (`ios/LinkUp/AppState.swift`) and there is no Kotlin reader of the field at all;
+  iOS decodes `reemit_sec` into `HeatmapSync`/`HeatmapResponse` but never acts on it, so the new value is inert
+  on device.
 
 ### 2. iOS simulator chain — **PENDING** (owner: ania-gemini)
 

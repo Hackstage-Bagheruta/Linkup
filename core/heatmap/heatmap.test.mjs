@@ -249,3 +249,31 @@ test('packLevels / unpackLevels round-trip max 64 zones within BCAST payload cap
   assert.equal(dec.ok, true);
   assert.deepEqual(dec.frame.levels, levels64);
 });
+
+test('buildSignedSnapshot reports the caller\'s effective reemit_sec without touching the signed frame', () => {
+  const orgKey = keyFromSeed(vectors.test_keys.org_key_1.seed_hex);
+  const agg = new HeatmapAggregator({ zoneCount: 32 });
+  const t0 = 1797100000;
+  const base = {
+    keyId: 1,
+    privateKey: orgKey.privateKey,
+    publicKey: orgKey.publicKey,
+    msgId: Buffer.from('a1a2a3a4a5a6a7a8', 'hex'),
+    nowSec: t0,
+  };
+
+  const unconfigured = agg.buildSignedSnapshot(base);
+  assert.equal(unconfigured.httpResponse.reemit_sec, HEAT_CONSTANTS.reemitSec, 'default stays 90');
+  assert.equal(unconfigured.httpResponse.reemit_sec, 90);
+
+  const fast = agg.buildSignedSnapshot({ ...base, reemitSec: 2 });
+  assert.equal(fast.httpResponse.reemit_sec, 2, 'the effective interval is reported verbatim');
+
+  // `reemit_sec` is envelope metadata only: the header (38 B, hop_count = 0) + payload preimage does not
+  // contain it, so the wire frame is byte-identical and every phone still verifies it.
+  assert.equal(fast.httpResponse.frame_hex, unconfigured.httpResponse.frame_hex);
+  assert.equal(fast.httpResponse.frame_b64, unconfigured.httpResponse.frame_b64);
+  const decoded = decodeHeatmapFrame(fast.httpResponse.frame_hex, orgKeys, { nowSec: t0 + 5 });
+  assert.equal(decoded.ok, true, decoded.reason);
+  assert.equal(decoded.frame.zoneCount, 32);
+});

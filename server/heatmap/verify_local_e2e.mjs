@@ -217,10 +217,11 @@ async function main() {
       assert(heat.version === 1, `version=${heat.version}`);
       assert(heat.zone_count === 32, `zone_count=${heat.zone_count}`);
       assert(heat.ttl_sec === 300, `ttl_sec=${heat.ttl_sec}`);
-      // The response carries the documented constant (docs/ops/UPLINK-API.md §6.3, and the value the
-      // clients gate their fetch on): `HeatmapAggregator.buildSignedSnapshot` hardcodes
-      // `reemit_sec: HEAT_CONSTANTS.reemitSec`, so HEAT_REEMIT_SEC only shows up in /health.
-      assert(heat.reemit_sec === HEAT_CONSTANTS.reemitSec, `reemit_sec=${heat.reemit_sec}`);
+      // `reemit_sec` is the cache/re-emit interval this server actually runs on, so the body must agree
+      // with /health (HEAT-REEMIT-FIELD: it used to hardcode `HEAT_CONSTANTS.reemitSec` and diverge from
+      // the configured HEAT_REEMIT_SEC). It is envelope metadata, not part of the signed frame.
+      assert(heat.reemit_sec === REEMIT_SEC, `reemit_sec=${heat.reemit_sec} != /health ${health.reemit_sec}`);
+      assert(heat.reemit_sec === health.reemit_sec, 'body and /health disagree on reemit_sec');
       assert(/^[0-9a-f]+$/.test(heat.frame_hex), 'frame_hex is not lowercase hex');
       assert(
         Buffer.from(heat.frame_hex, 'hex').toString('base64') === heat.frame_b64,
@@ -231,10 +232,8 @@ async function main() {
       assert(bytes === 126, `frame is ${bytes} B, expected 126 B for 32 zones at hop 0`);
       assert(heat.snapshot_at <= nowSec() + HEAT_CONSTANTS.maxClockSkewSec, 'snapshot_at is in the future');
       return (
-        `200 frame=${bytes} B snapshot_at=${heat.snapshot_at} (${hexLen(frameHex)} hex chars)` +
-        (health.reemit_sec === heat.reemit_sec
-          ? ''
-          : ` [divergence: /health reemit_sec=${health.reemit_sec} vs body ${heat.reemit_sec}]`)
+        `200 frame=${bytes} B snapshot_at=${heat.snapshot_at} (${hexLen(frameHex)} hex chars) ` +
+        `reemit_sec=${heat.reemit_sec} == /health`
       );
     });
 
