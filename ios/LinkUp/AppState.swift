@@ -516,6 +516,9 @@ final class AppState: ObservableObject {
     /// FIND-COMPASS (a72003be): one compass state for the friend open in Find, stepped once per radar tick
     /// (never per redraw, or the enter counter would outrun the data). RAM only; reset when the selection changes.
     private var findCompassState = FindCompass.State()
+    /// FIND-COMPASS-TAB-STARTFIND: wall-clock seconds of the last NI start attempt for the open Find session, the
+    /// clock `FindRangingKeepalive.shouldAttempt` rate-bounds the retries on.
+    private var findRangingAttemptAt: Double?
     @Published private(set) var findCompass: FindCompass.Output?
     /// OWN-VELOCITY: this phone's own velocity (east/north m/s) while Find is open, nil otherwise. Input of the
     /// near-field velocity direction solver; RAM only, never sent or persisted from here.
@@ -4599,6 +4602,11 @@ extension AppState {
         radar6AdvanceFindTurn(now: now)
         // UWB-GUIDED-TURN: step the observed turn and expire a latched arrow whose measurement stopped arriving.
         if findFriendId != nil { radar6StepGuidedTurn(now: now) }
+        // FIND-COMPASS-TAB-STARTFIND (bus 10124): while Find is open, make sure the session's NI start actually
+        // happened — a refusal at open time or a session that died since is retried here, on the same consent + gate
+        // path the Find button uses, rate-bounded by `FindRangingKeepalive`. Runs on every tick Find is open,
+        // including while the Find screen is minimised behind the Compass dial and the tab is in the background.
+        if findFriendId != nil { ensureFindRanging(now: now) }
         // FIND-WARMTH: a GPS-only friend sends no adverts, so the 1 s tick also samples the distance.
         if findFriendId != nil { radar6StepFindWarmth(now: now) }
         if findFriendId != nil { radar6StepFindCompass(now: now) }
@@ -4865,11 +4873,54 @@ extension AppState {
         lastFindBearingLogMs = nil
         travelAtPromptChangeM = 0
         if UIApplication.shared.applicationState != .background { ownVelocitySource.start() }
+        // FIND-COMPASS-TAB-STARTFIND: this is attempt #1 on the keepalive's clock, so the first automatic retry is a
+        // full `FindRangingKeepalive.retryIntervalSec` away rather than immediately after the tap.
+        findRangingAttemptAt = Date().timeIntervalSince1970
         findUWBTask?.cancel()
         findUWBTask = Task { @MainActor [weak self] in
             await self?.uwbCoordinator.startFind(for: friendId)
         }
         radar3Tick()
+    }
+
+    /// FIND-COMPASS-TAB-STARTFIND (bus 10124, task b38e79f6): re-attempt the open Find session's NI start, on the
+    /// same consent + gate path `RadarView.openFind` reaches — at most once per
+    /// `FindRangingKeepalive.retryIntervalSec`, and only while the session has no NI session behind it.
+    ///
+    /// This is the seam every Find surface that is not a user's "open a new Find" tap calls: the 1 s radar tick
+    /// (which runs while Find is open whether the Find screen is showing, minimised behind the Compass dial, or the
+    /// tab is in the background — `radar6CountTick`'s own guard), the Compass dial's tap and the Find screen's
+    /// `onAppear`. The pure rule decides; this only pays for the attempt the rule allowed.
+    ///
+    /// Why it must exist: `startFind` runs once per session. A gate refusal at that moment (the app still launching
+    /// or coming back from the background is `ni_unavailable_state`) or a session that died since leaves the Find
+    /// session open with no ranging, guidance still ticking, and the peer's `RANGE` requests unanswered for as long
+    /// as the user keeps the screen open. Each retry re-enters `RadarUWBCoordinator.startFind`
+    /// (`setConsent(true)` + `ranging.start(ignoringFlag: true)`), so it also writes a fresh `find_gate` record —
+    /// the one piece of evidence the 09:03–09:06 trace was missing.
+    func ensureFindRanging(now: Date = Date()) {
+        guard let id = findFriendId else { return }
+        let t = now.timeIntervalSince1970
+        guard FindRangingKeepalive.shouldAttempt(findOpen: true, paired: isPaired(id),
+                                                 session: findRangingSession,
+                                                 lastAttemptAt: findRangingAttemptAt, now: t) else { return }
+        findRangingAttemptAt = t
+        findUWBTask?.cancel()
+        findUWBTask = Task { @MainActor [weak self] in
+            await self?.uwbCoordinator.ensureFindRanging(for: id)
+        }
+    }
+
+    /// The ranging layer's state in the keepalive's vocabulary (`FindRangingKeepalive.Session`). `.bluetooth` is the
+    /// "no session" case: never started, refused at the gate, or stopped since.
+    private var findRangingSession: FindRangingKeepalive.Session {
+        switch uwbCoordinator.state {
+        case .bluetooth: return .none
+        case .negotiating: return .negotiating
+        case .waiting: return .waiting
+        case .precision: return .precision
+        case .denied: return .denied
+        }
     }
 
     /// Leaves Find: no more 2 s REQ, GPS back to normal, NI session closed.
@@ -4930,6 +4981,7 @@ extension AppState {
         findTurnBearing = nil
         findUWBTask?.cancel()
         findUWBTask = nil
+        findRangingAttemptAt = nil
     }
 
     /// FIND-X-BUTTON-HANG: the half that blocks — NI session invalidation and the CoreMotion stop. Never call this on

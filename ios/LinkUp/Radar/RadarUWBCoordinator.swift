@@ -345,6 +345,38 @@ final class RadarUWBCoordinator {
         syncFromRanging()
     }
 
+    /// FIND-COMPASS-TAB-STARTFIND (bus 10124, task b38e79f6): re-attempt the Find session's NI start when it has no
+    /// session behind it — the seam every non-tap surface calls.
+    ///
+    /// # Why this exists
+    ///
+    /// `startFind` runs exactly once per Find session (`AppState.startFind` is its only caller). If that one attempt
+    /// was refused at the gate (`ni_unavailable_state` — the exact state a phone is in when Find is tapped while the
+    /// app is still launching or coming back from the background) or the session died later
+    /// (`PrecisionRangingEvent.lost` → `stop()`), the Find session stays open with **no** ranging for its whole
+    /// lifetime: guidance keeps ticking (`prompt_state_changed`), the peer keeps sending `RANGE` token requests this
+    /// phone cannot answer (no `NISession` → no local token), and the `find_gate` record that would name the refusal
+    /// is the one from before, never a new one. That is the 09:03–09:06 trace: an open Find session, zero ranging,
+    /// zero `find_gate`, the opener retrying every ~9 s into a phone that has nothing to answer with.
+    ///
+    /// # What it does
+    ///
+    /// Nothing but re-enter the **same consent + gate path** `RadarView.openFind` reaches:
+    /// `setConsent(true)` + `ranging.start(ignoringFlag: true)`, which writes exactly one `find_gate` record per
+    /// attempt (`PrecisionRanging.record`). It refuses to do anything when a session already exists
+    /// (`negotiating`/`waiting`/`precision`) or the peer denied (`.denied` — the peer said no; only a fresh Find may
+    /// ask again), and it is a no-op for an unpaired friend. The rate bound lives in the pure rule the app layer
+    /// applies (`FindRangingKeepalive.shouldAttempt`), so this seam stays trivially safe to call from a 1 s tick.
+    ///
+    /// The resets `startFind` performs (range-rate window, latch, pedometer) are no-ops in the only state this
+    /// method runs in: with no session, the latch's TTL (`BearingLatch.ttlMs`, 3 s of no peer range) has already
+    /// dropped any hold, so nothing a retry touches is still live.
+    func ensureFindRanging(for friendID: Data) async {
+        guard isPairedFriend(friendID) else { return }
+        guard ranging.state == .bluetooth else { return }
+        await startFind(for: friendID)
+    }
+
     func setRadarVisible(_ visible: Bool) {
         isRadarVisible = visible
         if !visible {
@@ -671,7 +703,8 @@ final class RadarUWBCoordinator {
         // over. `rangeRateOutcome` is the last window's own numbers, so this describes the solve the arrow came from
         // rather than a fresh guess about it.
         if let obtained = latch?.held, obtained != before, let emit = onArrowBearing {
-            // `rangeRate` is the non-optional `guard let` binding above; Xcode rejects `?.` on it.
+            // `rangeRate` is the non-optional `guard let` binding above; Xcode rejects `?.` on it
+            // (613d566 / FIND-COMPASS-TAB-STARTFIND both fixed the same line).
             let outcome: RangeRateBearingTracker.Outcome? = rangeRate.outcome
             let age = max(0, Self.latchNowMsSeconds() - (outcome?.takenAt ?? Self.latchNowMsSeconds()))
             emit(FindBearingEvent.Inputs(

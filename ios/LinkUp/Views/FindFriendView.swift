@@ -90,6 +90,11 @@ struct FindFriendView: View {
         }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
+            // FIND-COMPASS-TAB-STARTFIND (bus 10124): the Find surface itself asks for the session too — this is the
+            // surface a user returns to from the Compass dial, and the one a refused-or-dead NI session would leave
+            // with a distance, a guidance line and no radio. `ensureFindRanging` is rate-bounded, so this cannot
+            // hammer the gate on every appearance.
+            appState.ensureFindRanging()
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
