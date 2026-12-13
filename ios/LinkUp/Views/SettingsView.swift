@@ -45,6 +45,9 @@ struct SettingsView: View {
                         }
                     }
                     Toggle("Hide message previews", isOn: $appState.hideMessagePreviews)
+                    // ea27f538: Android parity ("Mute Alerts", same label): no message or announcement notifications.
+                    Toggle("Mute Alerts", isOn: $appState.muteAlerts)
+                        .accessibilityIdentifier("settings.muteAlerts")
                 } header: {
                     Text("Notifications")
                 } footer: {

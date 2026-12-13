@@ -145,4 +145,58 @@ final class NotificationPolicyTests: XCTestCase {
         state.clearOpenChat(friendId)
         XCTAssertNil(state.openChatFriendId)
     }
+
+    // MARK: Mute alerts (ea27f538 / b491a7dd, Android NotificationPolicy isMuted parity)
+
+    private func mutedInput(muted: Bool, active: Bool = false) -> MessageNotificationPolicy.Input {
+        .init(msgIdHex: "8e00000000000001", senderId: friendId, text: "At the main stage", isOutgoing: false,
+              isNewMessage: true, friendName: "Ana", openChatFriendId: nil, appIsActive: active,
+              authorized: true, hidePreviews: false, muted: muted)
+    }
+
+    func testMutedSuppressesMessageNotifications() {
+        XCTAssertNotNil(MessageNotificationPolicy.content(for: mutedInput(muted: false)))
+        XCTAssertNil(MessageNotificationPolicy.content(for: mutedInput(muted: true)), "muted: no notification")
+        XCTAssertNil(MessageNotificationPolicy.content(for: mutedInput(muted: true, active: true)))
+    }
+
+    func testMutedDefaultsToFalseInTheInput() {
+        let legacy = MessageNotificationPolicy.Input(
+            msgIdHex: "8e00000000000002", senderId: friendId, text: "hi", isOutgoing: false, isNewMessage: true,
+            friendName: "Ana", openChatFriendId: nil, appIsActive: false, authorized: true, hidePreviews: false
+        )
+        XCTAssertFalse(legacy.muted)
+        XCTAssertNotNil(MessageNotificationPolicy.content(for: legacy))
+    }
+
+    func testAnnouncementNotificationRespectsMuteAndDedup() {
+        XCTAssertTrue(MessageNotificationPolicy.shouldNotifyAnnouncement(muted: false, isDuplicate: false))
+        XCTAssertFalse(MessageNotificationPolicy.shouldNotifyAnnouncement(muted: true, isDuplicate: false))
+        XCTAssertFalse(MessageNotificationPolicy.shouldNotifyAnnouncement(muted: false, isDuplicate: true))
+        XCTAssertFalse(MessageNotificationPolicy.shouldNotifyAnnouncement(muted: true, isDuplicate: true))
+    }
+
+    func testOffBannerWhenDeniedOrMuted() {
+        XCTAssertFalse(MessageNotificationPolicy.showsOffBanner(systemDenied: false, muted: false))
+        XCTAssertTrue(MessageNotificationPolicy.showsOffBanner(systemDenied: true, muted: false))
+        XCTAssertTrue(MessageNotificationPolicy.showsOffBanner(systemDenied: false, muted: true))
+        XCTAssertTrue(MessageNotificationPolicy.showsOffBanner(systemDenied: true, muted: true))
+    }
+
+    @MainActor
+    func testAppStateMuteAlertsDefaultOffPersistsAndShowsBanner() throws {
+        let suite = "org.linkup.tests.mutealerts.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let app = AppState(userDefaults: defaults)
+        XCTAssertFalse(app.muteAlerts, "off by default")
+        let bannerBefore = app.showsNotificationsOffBanner
+        app.muteAlerts = true
+        XCTAssertTrue(app.showsNotificationsOffBanner, "muted → 'Notifications are off · Turn on' banner")
+        XCTAssertTrue(AppState(userDefaults: defaults).muteAlerts, "survives a relaunch")
+        app.muteAlerts = false
+        XCTAssertEqual(app.showsNotificationsOffBanner, bannerBefore)
+        XCTAssertFalse(AppState(userDefaults: defaults).muteAlerts)
+    }
 }

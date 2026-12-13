@@ -63,13 +63,16 @@ struct NotificationPermissionView: View {
     }
 }
 
-/// "Notifications are off · Turn on" row, used in Settings and Conversations when notifications are denied.
+/// "Notifications are off · Turn on" row, used in Settings and Conversations when notifications are denied
+/// or muted. Tap (Android parity): unmutes "Mute alerts", and opens iOS Settings if the system permission is off.
 struct NotificationsOffBanner: View {
+    @EnvironmentObject private var appState: AppState
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         Button {
-            if let url = URL(string: UIApplication.openSettingsURLString) {
+            if appState.muteAlerts { appState.muteAlerts = false }
+            if appState.notificationsDeniedBySystem, let url = URL(string: UIApplication.openSettingsURLString) {
                 openURL(url)
             }
         } label: {
@@ -84,6 +87,9 @@ struct NotificationsOffBanner: View {
             }
             .font(.subheadline)
         }
-        .accessibilityLabel("Notifications are off. Turn on in Settings.")
+        .accessibilityLabel(appState.notificationsDeniedBySystem
+            ? "Notifications are off. Turn on in Settings."
+            : "Alerts are muted. Turn on.")
+        .accessibilityIdentifier("notifications.offBanner")
     }
 }

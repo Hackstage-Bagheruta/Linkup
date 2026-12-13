@@ -68,11 +68,14 @@ enum MessageNotificationPolicy {
         var appIsActive: Bool
         var authorized: Bool
         var hidePreviews: Bool
+        /// "Mute alerts" (Android parity, NotificationPolicy `isMuted`): no message notification at all.
+        var muted: Bool = false
     }
 
     /// The notification to post, or `nil` when none should be shown.
     static func content(for input: Input) -> MessageNotificationContent? {
         guard input.authorized,
+              !input.muted,
               input.isNewMessage,
               !input.isOutgoing,
               let friendName = input.friendName else { return nil }
@@ -85,6 +88,18 @@ enum MessageNotificationPolicy {
             threadIdentifier: "linkup.chat.\(friendHex)",
             friendIdHex: friendHex
         )
+    }
+
+    /// Organizer announcement (LOW-5) notification: Android `NotificationPolicy.shouldNotifyBroadcast`. The
+    /// announcement itself still shows in the app; only the system notification is suppressed when muted.
+    static func shouldNotifyAnnouncement(muted: Bool, isDuplicate: Bool) -> Bool {
+        !muted && !isDuplicate
+    }
+
+    /// "Notifications are off · Turn on" banner: system permission denied (NOTIF-1) or alerts muted in LinkUp
+    /// (Android `shouldShowNotificationsOffBanner`: `isMuted` → banner; tapping it unmutes).
+    static func showsOffBanner(systemDenied: Bool, muted: Bool) -> Bool {
+        systemDenied || muted
     }
 }
 
