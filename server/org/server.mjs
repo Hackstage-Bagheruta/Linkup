@@ -14,7 +14,8 @@
  * thresholds, TTLs and the 3-reports/10-min anti-abuse rule. No free text is stored.
  *
  * Env: ORG_PORT (8788), ORG_HOST (127.0.0.1), ORG_DB_PATH, ORG_HEAT_URL, ORG_HEAT_TOKEN,
- *      ORG_HEAT_ZONES_PATH, ORG_SIGNING_SEED_HEX, ORG_SIGNING_KEY_ID (1), ORG_DESK_TOKEN.
+ *      ORG_HEAT_ZONES_PATH, ORG_SIGNING_SEED_HEX, ORG_SIGNING_KEY_ID (1), ORG_DESK_TOKEN,
+ *      ORG_RETIRED_KEYS (public keys of an earlier desk key, kept served after a rotation).
  *
  * RULINGS BAKED IN (do not re-open — the conformance harness pins them):
  *  - duplicate_report is NOT a 409: re-posting the same REPORT frame is an idempotent accept
@@ -27,7 +28,9 @@
  *    still calls them is a broken probe, not a compatibility requirement. /org/v1/health and
  *    /org/v1/users are served although §6 lists them as absent, because the platform rehearsal
  *    (BOOT-2) and the deploy gate's desk provisioning probe them; they need a ruling, not a silent
- *    deletion.
+ *    deletion. ORG-KEYS added a third facility, GET /org/v1/keys (unauthenticated, cacheable):
+ *    it is the PUBLIC half of the signing key, which no other route answered, and without it no
+ *    shipping phone can verify a desk frame (docs/ops/ORGANIZER-PLATFORM.md §6.4).
  *  - a RESOLVE frame produced by the desk MUST be served back in
  *    GET /device/v1/reports/active frames[], otherwise no phone ever learns the report is closed.
  *  - desk rows carry TWO independent fields (spec v1.3 §6.3, ORG-BACKEND-STATE-STATUS):
@@ -83,6 +86,17 @@ import {
   verifyFrame,
 } from './announce.mjs';
 import { createHeatProxy, parseHeatmapLevels } from './heat.mjs';
+// ORG-KEYS: the PUBLIC organizer key ring (GET /org/v1/keys). Never imports, derives or stores a seed.
+import {
+  KEYS_CACHE_CONTROL,
+  assertPublicKeyShape,
+  keysEtag,
+  keysResponse,
+  orgKeyMap,
+  parseRetiredKeys,
+  readOrgKeyLedger,
+  syncOrgKeyLedger,
+} from './keys.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -215,6 +229,28 @@ function sendEmpty(res, status, extraHeaders = {}) {
   res.end();
 }
 
+/**
+ * ORG-KEYS: the ONE response in this service that is cacheable. Every other route keeps
+ * `cache-control: no-store` (`sendJson` above) because it answers with per-session or per-install
+ * data; public organizer keys are identical for every client and are not a credential, so hiding
+ * them from a cache buys nothing and costs every phone a round trip per frame. The ETag is derived
+ * from the exact bytes served, so revalidation is a `304` with no body and a rotation can never be
+ * masked by a stale entry (see `KEYS_CACHE_CONTROL` in keys.mjs).
+ */
+function sendKeys(req, res, body) {
+  assertPublicKeyShape(body);
+  const payload = JSON.stringify(body);
+  const etag = keysEtag(payload);
+  const headers = { 'cache-control': KEYS_CACHE_CONTROL, etag };
+  const inm = req.headers?.['if-none-match'];
+  if (typeof inm === 'string' && inm.split(',').some((tag) => tag.trim() === etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  sendJson(res, 200, body, headers);
+}
+
 class BodyTooLarge extends Error {}
 
 function readBody(req, maxBytes = ORG_CONSTANTS.maxBodyBytes) {
@@ -278,6 +314,10 @@ const bearer = (req) => {
 /** method -> Allow header for every known path. Anything else is 404. */
 const ROUTES = new Map([
   ['/org/v1/health', 'GET, OPTIONS'],
+  // ORG-KEYS: the organizer PUBLIC keys a phone needs to verify a desk frame. Unauthenticated and
+  // cacheable because public key material is not a credential — see the route comment and
+  // docs/ops/ORGANIZER-PLATFORM.md §6.4 (threat model included).
+  ['/org/v1/keys', 'GET, OPTIONS'],
   ['/org/v1/session', 'POST, DELETE, OPTIONS'],
   ['/org/v1/reports', 'GET, OPTIONS'],
   ['/org/v1/announcements', 'GET, POST, OPTIONS'],
@@ -310,6 +350,12 @@ export function createOrgServer({
     || path.join(REPO_ROOT, 'fixtures/map/heat_zones.json'),
   signingSeedHex = process.env.ORG_SIGNING_SEED_HEX || null,
   signingKeyId = Number(process.env.ORG_SIGNING_KEY_ID || 1),
+  /**
+   * ORG-KEYS: public keys from an earlier desk key that must keep being served (PUBLIC half only —
+   * no seed exists for them here). `"2:<64 hex>"` pairs, comma/whitespace separated, or a JSON
+   * array of `{key_id, pk_hex}`. See `server/org/keys.mjs` `parseRetiredKeys`.
+   */
+  retiredKeys = process.env.ORG_RETIRED_KEYS || null,
   deskToken = process.env.ORG_DESK_TOKEN || null,
   now = nowSecDefault,
   log = (...args) => console.log(...args),
@@ -334,7 +380,20 @@ export function createOrgServer({
   }
   const orgSigningKey = keyFromSeed(signingSeedHex);
   const orgPublicKey = orgSigningKey.publicKey;
-  const orgKeys = { [signingKeyId]: orgPublicKey.toString('hex') };
+  /**
+   * ORG-KEYS (announcement key distribution): the PUBLIC key ring, in the DB so a rotation survives
+   * a restart (`server/org/keys.mjs` `syncOrgKeyLedger`). `orgKeyRing` is what `GET /org/v1/keys`
+   * serves; `orgKeys` is the same material as the `{ [key_id]: pk_hex }` table the verifiers in this
+   * file already take — retired slots included, so a frame signed before a rotation still verifies
+   * instead of turning every pre-rotation announcement into `unknown_key`.
+   */
+  const orgKeyRing = syncOrgKeyLedger(db, {
+    keyId: signingKeyId,
+    pkHex: orgPublicKey.toString('hex'),
+    now: now(),
+    retiredKeys: parseRetiredKeys(retiredKeys),
+  });
+  const orgKeys = orgKeyMap(orgKeyRing);
 
   /**
    * One stored announcement -> the desk/device view of it (ANNOUNCE-DESK-TEXT). The signed frame is
@@ -483,6 +542,33 @@ export function createOrgServer({
         reports: one(db, 'SELECT COUNT(*) AS n FROM reports')?.n ?? 0,
         heat: heat.status(),
       });
+      return;
+    }
+
+    /**
+     * ORG-KEYS (announcement key distribution): `GET /org/v1/keys` — the organizer PUBLIC key ring.
+     *
+     * Why it exists: a phone verifies a desk frame against a `key_id` -> `pk` table it already holds
+     * (SPEC §7.1/§7.2), and both app trust stores ship EMPTY, so without this endpoint nothing on a
+     * shipping build can verify a desk announcement — the only alternatives were a paste on every
+     * handset or a debug-only bundled anchor (docs/ops/ANNOUNCE-KEY-TRUST.md §2/§3).
+     *
+     * Why unauthenticated: the material IS public by definition (a signature's public half), it is
+     * identical for every client, and a phone announces itself by holding nothing. The threat model
+     * is written out in docs/ops/ORGANIZER-PLATFORM.md §6.4: a client that fetches over HTTPS trusts
+     * TLS, so a hostile TLS termination can substitute keys and forge frames it signs itself — that
+     * is the same power it already has over the page and the frames it serves, and it is bounded by
+     * the fingerprint the operator reads off the desk host (`tools/org/desk_org_uri.mjs`). No
+     * credential is exposed by serving this route to an anonymous caller, and no desk route is
+     * weakened: every /org/v1 route below still requires its bearer.
+     *
+     * The body is built from the ledger, not from memory, and re-validated on the way out
+     * (`assertPublicKeyShape`): there is no seed to leak, and a future field named like one fails the
+     * response instead of shipping.
+     */
+    if (method === 'GET' && url.pathname === '/org/v1/keys') {
+      const ring = readOrgKeyLedger(db);
+      sendKeys(req, res, keysResponse({ entries: ring.length ? ring : orgKeyRing, serverTime: now() }));
       return;
     }
 
@@ -1272,6 +1358,8 @@ export function createOrgServer({
     dbPath,
     heat,
     orgKeys,
+    /** ORG-KEYS: the public key ring as served (validated records, `key_id` ascending). */
+    orgKeyRing,
     close: () => closeDb(),
     start: () =>
       new Promise((resolve, reject) => {

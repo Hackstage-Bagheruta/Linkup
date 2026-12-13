@@ -148,7 +148,7 @@ Rules:
 
 | Rule | Value |
 |---|---|
-| Scheme | HTTPS only, JSON bodies, `cache-control: no-store`, `x-content-type-options: nosniff` |
+| Scheme | HTTPS only, JSON bodies, `cache-control: no-store`, `x-content-type-options: nosniff`. **One exception [RULED]:** `GET /org/v1/keys` serves public key material with `cache-control: public, max-age=300, must-revalidate` + an `ETag` (§6.4) — per-session and per-install payloads stay `no-store`. |
 | Error envelope | `{"error":"<lowercase snake_case>"}` with an HTTP status; never HTML, never nested |
 | Body caps | **4096 B** generic, **2048 B** for `/loc/{mailbox}`; over the cap → `413 {"error":"body_too_large"}` |
 | Bad JSON | `400 {"error":"invalid_json"}`; empty body → `400 {"error":"empty_body"}` |
@@ -194,7 +194,7 @@ Two `400`s on `/device/v1/frames` are **not** decoder verdicts and keep their ow
 **Storage [RULED — §15.4]:** one SQLite database in **WAL** mode at `/var/lib/linkup-org/org.db`.
 
 - Tables: `devices`, `device_tokens`, `org_users`, `org_tokens`, `reports`, `votes`, `announcements`, `pois`,
-  `audit` — created on first start (`node:sqlite`, zero npm dependencies, `PRAGMA journal_mode = WAL`,
+  `org_keys`, `audit` — created on first start (`node:sqlite`, zero npm dependencies, `PRAGMA journal_mode = WAL`,
   `PRAGMA busy_timeout = 5000`, `PRAGMA foreign_keys = ON`).
 - The path is deployment configuration (`ORG_DB_PATH`), **not** a repository path; the dev default
   `.org-data/org.db` is a scratch database, and tests use `':memory:'` (which skips WAL — an in-memory DB needs
@@ -203,7 +203,9 @@ Two `400`s on `/device/v1/frames` are **not** decoder verdicts and keep their ow
   (§8.2) *and* no later than 7 days; the `audit` table (organizer actions: who resolved/published/patched what,
   and when) is pruned at 30 days.
 - **No PII store exists.** There is no free-text column anywhere in the schema, no photo column, and no
-  attendee identity beyond the anonymous per-install key (LOW-6 §5).
+  attendee identity beyond the anonymous per-install key (LOW-6 §5). `org_keys` holds organizer **public** keys
+  only (`key_id`, `pk_hex`, `src_id`, `created_ts`, `status`): there is no seed column and no private key column,
+  and the response edge refuses a secret-shaped field (§6.4).
 - **Do-not-log rule [RULED]:** the service never writes a client IP or port to a log file, and never emits a log
   line that pairs an IP with a report id, an install key, a session or a mailbox. Access logging is off for
   `/org/v1` and `/device/v1` at the vhost (`deploy/uplink/linkup-uplink.conf`: `access_log off` on the mailbox
@@ -387,11 +389,14 @@ reachable from a desk session.
 | 8 | `GET` | `/org/v1/venues` | venues of this deployment | — | `200 {"venues":[{"venue_id","name","bbox","zone_count","timezone"}]}` |
 | 9 | `PATCH` | `/org/v1/pois/{id}` | update a point of interest | `{"status":"open"\|"busy"\|"closed"\|"moved"}` | `200 {"id","status","updated_at"}` |
 
-**Facilities, not contract routes [RULED].** Two routes are served on purpose and are **not** part of the nine:
+**Facilities, not contract routes [RULED].** Three routes are served on purpose and are **not** part of the nine:
 `GET /org/v1/health` (the deploy gate's smoke line — `{"ok":true,"service":"linkup-org","api_version":1,…}`,
-`server.mjs:431`) and `POST /org/v1/users` (create/upsert a desk user, `lead` only — this is how the **first lead
-account** gets created before any session exists, `server.mjs:509`). They are facilities: the desk UI does not
-call them, no client may depend on their shape, and they are not in the frozen contract.
+`server.mjs:431`), `POST /org/v1/users` (create/upsert a desk user, `lead` only — this is how the **first lead
+account** gets created before any session exists, `server.mjs:509`) and `GET /org/v1/keys` (the organizer
+**public** key ring a phone needs to verify a desk frame, §6.4 — unauthenticated and cacheable, because public key
+material is not a credential). They are facilities: the desk UI does not call them, and they are not in the frozen
+nine. `/org/v1/keys` is the one facility a **client** does call, and its shape is pinned in §6.4 because two app
+teams implement against it.
 
 **The rule, in one sentence: a duplicate route is a defect, an operational route is a facility.** The four routes
 removed in `eeea60d` (D4) — `POST /org/v1/login`, `POST /org/v1/logout`, `GET /org/v1/whoami`,
@@ -555,6 +560,140 @@ compatibility, not defensive noise: it is what lets one desk build run against b
 
 `id` and `msg_id` are the same value (the frame's `msg_id`), carried under both names so neither client has to
 change its mapper. `?since=<unix>` filters on `created_at`. The phone-side shape is §5.3.
+
+### 6.4 `GET /org/v1/keys` — the organizer **public** keys, so a phone can verify a desk frame **[FACILITY — unauthenticated, cacheable]**
+
+**Why this route exists.** A phone accepts a desk frame only if it holds the organizer's **public** key at the
+frame's `key_id`: the id must be 1..8 and known, `src_id` (header bytes 20..28) must equal `SHA-256(pk)[0..8]`,
+and the 64-byte Ed25519 signature over `header(hops=0) ‖ payload` must verify under that `pk` (§7.1, §7.2). No
+frame carries `pk` and it cannot be derived from one, so without a way to fetch it **nothing verifies a desk
+announcement**: both app trust stores ship empty on purpose and the only pre-existing routes to `pk` were a paste
+on every handset or a debug-only bundled anchor (`docs/ops/ANNOUNCE-KEY-TRUST.md` §1-§3). `/org/v1/health` tells a
+probe the `org_key_id` but deliberately serves no key material (§6 facilities), so the material needed its own
+route rather than a second spelling bolted onto health — the §6 rule ("a duplicate route is a defect, an
+operational route is a facility") puts this here, next to `/health` and `/users`.
+
+**Request.** `GET /org/v1/keys` — no body, no query, **no `Authorization` header**. `OPTIONS` answers `204`.
+
+**Response `200`:**
+
+```json
+{
+  "keys": [
+    {"key_id": 1, "pk_hex": "<64 lowercase hex>", "src_id": "<16 hex>",
+     "created_ts": 1797100000, "status": "active"},
+    {"key_id": 2, "pk_hex": "<64 lowercase hex>", "src_id": "<16 hex>",
+     "created_ts": 1796000000, "status": "retired"}
+  ],
+  "authoritative_key_ids": [1, 2],
+  "precedence": "server_wins",
+  "collisions": [],
+  "server_time": 1797100000
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `keys[]` | Every organizer slot this desk serves, `key_id` ascending. **Public material only** — there is no seed, private key or secret field, and none may ever be added (the response edge refuses a seed-shaped field, §9 below). |
+| `keys[].key_id` | 1..8 (SPEC §3; `0` is the self-signed report/vote key and is never an organizer slot). |
+| `keys[].pk_hex` | The 32-byte Ed25519 **public** key as 64 lowercase hex. |
+| `keys[].src_id` | `SHA-256(pk)[0..8]` hex, **derived** by the server from `pk_hex` and never hand-written. A phone that finds `src_id` disagreeing with `pk_hex` must reject the whole entry. |
+| `keys[].created_ts` | Unix second this `pk` **started being served** for that slot (not the process start, not the last restart). |
+| `keys[].status` | `active` = the key the desk signs with now (exactly one). `retired` = a key the desk used to sign with; **still served so old frames verify**, and a client must refuse *new* frames under it. `revoked` is deliberately **not** defined in v1: a retroactive rejection rule no shipping build implements would be a lie on the wire. A compromised key is handled by rotating to a different slot. |
+| `authoritative_key_ids` | Ascending, exactly the ids present in `keys[]`. The explicit statement of "for these ids, the `pk_hex` in THIS response is the desk's key". |
+| `precedence` | Closed token, `"server_wins"` in v1. See the collision rule below. |
+| `collisions[]` | Empty, or one entry per served slot whose id collides with a key a client may already bundle. See below. |
+| `server_time` | The **server's** clock (same field and reason as §5.3): a phone with a wrong clock must not judge `created_ts` by its own time. |
+
+**Cache headers are honest.** Public key material is not a credential, it is identical for every client, and
+hiding it from a cache buys nothing — so unlike every other route in this service (`cache-control: no-store`, §4)
+this response is:
+
+```
+cache-control: public, max-age=300, must-revalidate
+etag: "<32 hex — SHA-256 of the exact response bytes>"
+```
+
+`must-revalidate` (not `stale-while-revalidate`) is deliberate: after 300 s a cache **must** revalidate, so a
+rotated-away key can never be hidden by a stale entry, and revalidation is a bodyless `304` because the ETag is
+content-derived (a rotation changes it). Five minutes is shorter than the 1800 s announcement TTL, so a phone that
+fetches keys on the same cadence as announcements always verifies inside the window. `If-None-Match` is honoured;
+`x-content-type-options: nosniff` is unchanged.
+
+**Authentication: none, on purpose.** The material is public by definition — it is the half of an Ed25519 pair a
+signature is verified with, and it is already printed on the desk host and inside every frame's `src_id`. A bearer
+here would protect nothing, and would make the one route a fresh install needs the one route a fresh install cannot
+call.
+
+**Threat model — what a hostile TLS termination gains, and what it does not.** A phone that fetches this over
+HTTPS trusts TLS for the *identity of the host*; it has no other way to bind a key to "the desk at this festival".
+So:
+
+| Attacker | Can they? | Why |
+|---|---|---|
+| Passive network observer | **No.** | The response is public material; there is no credential in the request or the response to steal. |
+| Anyone on the internet | **No.** | Nothing is authorized by holding a key from this route; every desk route still needs its bearer (§3), and a device cannot act on `/org/v1` with it. |
+| A hostile **TLS termination** (compromised proxy, wrong vhost, MITM with a trusted-for-the-attacker certificate) | **Yes — it can substitute a key and then forge frames it signs itself.** This is the real limit of the design and it is not hidden: the phone trusts the host it fetched from. What bounds it: (a) the operator reads the desk's real `src_id`/fingerprint off the host (`node tools/org/desk_org_uri.mjs`) and the phone **shows the fingerprint it fetched** — the same human check Path A's paste dialog performs, so a substitution is visible at the one moment a human is looking; (b) the substitution is not retroactive: frames already verified, and keys already imported, are unaffected; (c) the attacker gains *nothing about the desk's private key* — it can only speak in a key it controls, so it cannot produce a frame that verifies under the desk's real `src_id`. |
+| Stolen phone / forensic dump | **No.** | `pk_hex` is public; the seed lives only in `/etc/linkup-org/org.env` (`root:root 0600`) on the desk host. |
+| A cache (CDN, proxy, browser) | **No.** | Only public keys move; `must-revalidate` bounds staleness at 300 s and the ETag makes a rotation observable. |
+
+The comparison to keep in mind: this is strictly **better** than the status quo it replaces. A paste or a bundled
+anchor is verified once, by hand, and then trusted forever with no way to learn that the desk rotated; a fetched
+key ring can be re-read, is versioned by `server_time`/`created_ts`, and states which key is current. What it
+cannot do is prove the host — do not describe it as doing so.
+
+**The `key_id 1` collision, and the tie-break every client must implement [RULED].** The live desk signs with
+`ORG_SIGNING_KEY_ID=1`, and **DEBUG** builds bundle the RFC 8032 demo key at `key_id 1`
+(`android/app/src/debug/assets/org_keys.json`, `ios/.../DeskTrustAnchor.generated.swift`). They are different keys
+(`src_id` `332fdabf…` vs `21fe31df…` for the current live desk, `docs/ops/ANNOUNCE-KEY-TRUST.md` §1), and a phone
+cannot hold both under one id — the trust table is indexed by `key_id` (§7.2). So the response states the rule
+instead of leaving it to be inferred from two hex strings:
+
+1. Build the trust table from `keys[]`. Every entry is authoritative for its own `key_id` — that is what
+   `authoritative_key_ids` says out loud.
+2. If a **fetched** key shares an id with a **bundled or previously imported** key and the `pk_hex` differs, the
+   **fetched** key wins (`precedence: "server_wins"`) — with one trigger for the UI: it replaces the demo key, so
+   a debug build that preloaded demo key 1 stops verifying demo-signed broadcasts after the fetch (§2 of
+   ANNOUNCE-KEY-TRUST, same cost as Path A). Show the operator the `src_id` fingerprint of what was adopted.
+3. Verification of a frame: id → `pk` from the table; the frame verifies only if `payload[0]` is a known slot,
+   `src_id` matches, and the signature checks. A frame under a **retired** slot verifies if it is old; a client
+   must not accept *new* frames under `status: "retired"`.
+4. A wrong guess is not silent: keeping the demo key at id 1 produces `src_id` rejection
+   (`verifyAnnouncementFrame` → `{ok:false, reason:"src_id"}`), which is the observable failure the Kotlin/Swift
+   receive paths already report as `ORGANIZER_SOURCE`.
+
+`collisions[]` makes the specific case machine-readable rather than a comment in a doc:
+
+```json
+{"key_id":1,"conflicts_with":"debug_bundled_demo_key",
+ "bundled_pk_hex":"d75a9801…","bundled_src_id":"21fe31dfa154a261",
+ "served_pk_hex":"fc7eba49…","served_src_id":"332fdabfc91856f6",
+ "resolution":"server_wins"}
+```
+
+It is present exactly when the served slot holds a **different** key from the one debug builds bundle. An empty
+array is meaningful too: a dev deployment signed with the demo seed (§4 Path C of ANNOUNCE-KEY-TRUST) reports no
+collision because id 1 here **is** the demo key, and a debug phone needs no import at all. Retired slots keep
+their own distinct id (`ORG_RETIRED_KEYS`, §9), which is the escape hatch from the collision: rotate to slot 2
+and slot 1 stays served as `retired` for the frames it already signed.
+
+**Rotation, as the server implements it.** The ledger is a table (`org_keys`), not memory, so a rotation survives a
+restart. On every boot the active slot is upserted (`created_ts` kept while `pk_hex` is unchanged), every other slot
+still marked `active` becomes `retired`, and `ORG_RETIRED_KEYS` may import an old key whose seed this host has never
+held. `key_id` is the slot, so re-signing a *different* key under the *same* id replaces the served `pk_hex` and
+historic frames under that id stop verifying — that is the blast radius ANNOUNCE-KEY-TRUST §4 already documents and
+the reason `install.sh --rotate-key` warns that every phone must re-import.
+
+**Errors.** `405 {"error":"method_not_allowed"}` + `Allow: GET, OPTIONS` for any other method; `404` for any other
+path. There is no `401` and no `403` on this route, and no `400` other than the shared transport ones (§4).
+
+**Client contract, in one paragraph.** Fetch `GET /org/v1/keys` over HTTPS on start and whenever announcements are
+polled (≤ 300 s staleness otherwise). Replace bundled/imported keys by `key_id` per `authoritative_key_ids` +
+`precedence` (§6.4 above) and show the operator the adopted `src_id`. Verify every desk frame (BCAST 0x01/0x02/0x03,
+RESOLVE 0x05, HEATMAP 0x06) against that table. Treat a fetch failure as "no new keys": a phone that already holds
+a key keeps verifying with it (offline-first, §11), and a phone that holds nothing still shows the honest
+`unknown_key` rather than a fake "verified". *Not implemented on either app yet — see §16 / the branch that adds
+this endpoint for what remains device-side.*
 
 ---
 
@@ -838,7 +977,9 @@ frame codec so a desk artifact and a BLE artifact are the same bytes.
 12. **No deleting reports** — only resolve (signed) or let them expire (TTL / `no > yes + 1`).
 13. **No device attestation** in v1 (App Attest / Play Integrity is an open human-lead decision).
 14. **No cross-region replication, no HA, no database** — single origin, RAM-first, documented restart semantics.
-15. **No over-the-air organizer key updates** (SPEC §7.2: keys come preloaded or from a scanned QR).
+15. **No over-the-air organizer *secret* handling** (SPEC §7.2: keys come preloaded, from a scanned QR, or — since
+    §6.4 — as the **public** ring fetched from `GET /org/v1/keys`). The seed never leaves the desk host; what is
+    fetched is the verification half only, and a fetched key may always be replaced by the same paste/QR path.
 16. **No offline desk** (the prototype's local-storage mode is demo-only), no service worker caching of `/org/v1`.
 17. **No third-party organizer/event API integration** (ticketing, BaaS, etc.).
 
@@ -882,6 +1023,9 @@ implements the answer.
 - **HEAT / uplink** (heatmap frames, zone override, hosted host, TTLs, privacy): `docs/spec/HEAT.md` §2/§4/§6,
   `docs/ops/UPLINK-API.md` v1.1, `server/heatmap/server.mjs`, `core/heatmap/heatmap.mjs`.
 - **Deployment**: `docs/ops/DEPLOY.md`, `deploy/uplink/RUNBOOK.md`, `deploy/uplink/linkup-uplink.conf`.
+- **Organizer key distribution** (§6.4): `server/org/keys.mjs` (the ring + the precedence rule),
+  `server/org/server.test.mjs` (`ORG-KEYS …` suites), `server/org/conformance.test.mjs` (`keys:` step),
+  `docs/ops/ANNOUNCE-KEY-TRUST.md` §4 Path D, `tools/org/desk_org_uri.mjs` (the operator's fingerprint check).
 - **Prototype (visual baseline, not the service)**: `organizer-web/` (`index.html` sections 01–03, `domain.js`,
   `mock-service.js`).
 - Tasks: `ca41bd00` (this spec), `d2fa3447`, `f27a7b4e`, `f0ff4363`, `4971d189`, `4bbac11d`, `20231198` /
@@ -944,6 +1088,20 @@ is either closed or still open, and the contract above is the target):
 
 ## Changelog
 
+- **2026-12-13 — v1.5 (ORG-KEYS).** New facility `GET /org/v1/keys` (§6.4), added because nothing on a shipping
+  build could verify a desk frame: both app trust stores ship empty on purpose and `/org/v1/health` names
+  `org_key_id` without serving any key material. **(1)** Response shape `{keys:[{key_id,pk_hex,src_id,created_ts,
+  status}], authoritative_key_ids, precedence, collisions, server_time}` — PUBLIC keys only, `src_id` derived as
+  `SHA-256(pk)[0..8]`, retired/rotated slots served as `retired` so frames signed before a rotation still verify.
+  **(2)** §4 gains its **one** cacheable response: `public, max-age=300, must-revalidate` + a content-derived
+  `ETag` (every other route stays `no-store`), and the route is **unauthenticated by design** with the threat
+  model written out — a hostile TLS termination can substitute a key and forge with it, bounded by the operator
+  fingerprint check, and never learns the desk's private half. **(3)** The `key_id 1` collision between the live
+  desk and the DEMO key DEBUG builds bundle is now stated on the wire: `authoritative_key_ids`,
+  `precedence: "server_wins"` and a `collisions[]` entry naming the bundled demo key, so both app teams implement
+  one precedence rule instead of inferring it. **(4)** `org_keys` table (public material only, no seed column) in
+  §4, `ORG_RETIRED_KEYS` for importing an old public half. No contract route was added, removed or renamed; no
+  frame byte moved; `/org/v1/health` is unchanged.
 - **2026-12-13 — v1.4.** Synced to `feat/org-backend` @ `ba73a3d`; no route added, removed or renamed, no frame byte
   moved. **(1) §4:** the frame-decode row now carries the **closed** `FRAME_DECODE_REASONS` vocabulary restated from
   `core/reports` (`category`, `dst_id`, `key_id`, `length`, `not_bcast`, `out_of_bounds`, `payload_len`,

@@ -1950,6 +1950,97 @@ test('ORGANIZER PLATFORM CONFORMANCE (server/org) against the frozen v1 contract
     });
 
     // =========================================================================================
+    // 7b. ORG-KEYS: GET /org/v1/keys — the organizer PUBLIC keys a phone needs (docs §6.4).
+    //     Independent of the implementation: src_id is recomputed from core/reports, the frame is
+    //     verified with the harness's own verifier, and the key table is built ONLY from the wire.
+    // =========================================================================================
+    await t.test('keys: GET /org/v1/keys is public + cacheable, and its key verifies a real desk frame', async (tKeys) => {
+      const res = await ctx.get('/org/v1/keys');
+      if (res.status === 404) {
+        ctx.deviations.push({
+          area: 'keys',
+          expected: 'GET /org/v1/keys -> {keys:[{key_id,pk_hex,src_id,created_ts,status}], authoritative_key_ids, precedence, collisions, server_time} (docs/ops/ORGANIZER-PLATFORM.md §6.4)',
+          found: '404 not_found — no shipping build can fetch the desk public key, so nothing verifies a desk frame without a paste',
+        });
+        tKeys.skip('GET /org/v1/keys is absent on this build — deviation recorded (docs §6.4); reported by the surface test below.');
+        return;
+      }
+      assert.equal(res.status, 200, `an UNAUTHENTICATED GET /org/v1/keys must be 200, got ${res.status} ${res.text.slice(0, 300)}`);
+
+      // --- cache policy: public key material, cacheable, and it says so -----------------------
+      const cc = String(res.headers.get('cache-control') ?? '');
+      assert.match(cc, /(^|[,\s])public([,\s]|$)/, `public key material must be cacheable for every client, got cache-control: "${cc}"`);
+      assert.doesNotMatch(cc, /no-store/, `the key response is not a per-session payload, got cache-control: "${cc}"`);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff', '§4: every response still carries nosniff');
+
+      // --- shape ------------------------------------------------------------------------------
+      const body = res.json ?? {};
+      assert.ok(Array.isArray(body.keys) && body.keys.length > 0, `the body must carry keys[], got keys [${Object.keys(body).join(', ')}]`);
+      assert.ok(Number.isInteger(body.server_time), 'server_time must be a unix second (the phone cursor is the server clock)');
+      for (const key of body.keys) {
+        assert.ok(Number.isInteger(key.key_id) && key.key_id >= 1 && key.key_id <= 8, `key_id must be an organizer slot 1..8, got ${JSON.stringify(key.key_id)}`);
+        assert.match(String(key.pk_hex), /^[0-9a-f]{64}$/, `pk_hex must be 64 lowercase hex, got ${JSON.stringify(key.pk_hex)}`);
+        // src_id recomputed here — a key table that disagrees with itself is rejected by phones first.
+        assert.equal(key.src_id, hex(srcIdFor(fromHex(key.pk_hex))), `src_id must be SHA-256(pk)[0..8] for key_id ${key.key_id}`);
+        assert.ok(Number.isInteger(key.created_ts), `created_ts must be a unix second for key_id ${key.key_id}`);
+        assert.ok(['active', 'retired'].includes(key.status), `status must be active|retired, got ${JSON.stringify(key.status)}`);
+        for (const field of Object.keys(key)) {
+          assert.doesNotMatch(field, /seed|priv|secret|token/i, `key_id ${key.key_id} carries the secret-shaped field "${field}" — only PUBLIC material may be served`);
+        }
+      }
+      assert.equal(body.keys.filter((k) => k.status === 'active').length, 1, 'exactly one key is active');
+
+      // --- the tie-break (a client must not have to infer which key wins at a shared key_id) ---
+      if (body.authoritative_key_ids !== undefined) {
+        const served = body.keys.map((k) => k.key_id).sort((a, b) => a - b);
+        assert.deepEqual([...body.authoritative_key_ids].sort((a, b) => a - b), served,
+          'authoritative_key_ids must name exactly the served slots — an id nothing serves cannot be a precedence claim');
+        assert.equal(body.precedence, 'server_wins', `precedence must be "server_wins" (docs §6.4), got ${JSON.stringify(body.precedence)}`);
+        assert.ok(Array.isArray(body.collisions), 'collisions must be an array (empty when the desk key at a bundled slot matches the bundle)');
+        for (const c of body.collisions) {
+          assert.equal(c.resolution, 'server_wins', 'a collision must carry the same resolution token as the response');
+          assert.ok(served.includes(c.key_id), `a collision may only describe a served slot, got key_id ${c.key_id}`);
+        }
+      } else {
+        ctx.deviations.push({
+          area: 'keys',
+          expected: 'authoritative_key_ids + precedence ("server_wins") + collisions[] so key_id 1 cannot be confused with the debug-bundled demo key (docs §6.4)',
+          found: `absent; the response only carries [${Object.keys(body).join(', ')}]`,
+        });
+      }
+
+      // --- the whole point: a REAL desk frame verifies from the wire alone --------------------
+      const published = await ctx.post('/org/v1/announcements', {
+        token: ctx.lead(),
+        body: ctx.api.announcementVariant?.variant === 'v0'
+          ? { title: 'Keys probe', body: 'served key must verify this', priority: 0, audience: { kind: 'all', zone_ids: [] }, expires_ts: NOW + 900 }
+          : { kind: 'alert', text: 'Keys probe: the served key must verify this' },
+      });
+      assert.ok(published.status === 200 || published.status === 201, `publishing a probe announcement must work, got ${published.status} ${published.text.slice(0, 200)}`);
+      const frameHex = frameHexFromAnnouncement(published.json);
+      assert.ok(frameHex, 'the published announcement must carry its signed frame');
+
+      const fetchedTable = Object.fromEntries(body.keys.map((k) => [k.key_id, k.pk_hex]));
+      const verified = verifyAnnouncementFrame(frameHex, fetchedTable);
+      assert.ok(verified.ok, `a desk frame must verify against the keys this endpoint served — failed at "${verified.reason}"`);
+      assert.ok(fetchedTable[verified.keyId], 'the frame key_id must be one of the served slots');
+      // one flipped byte still fails under the served key (the key is doing real work, not decoration)
+      const tampered = fromHex(frameHex);
+      tampered[tampered.length - 1] ^= 0x01;
+      assert.equal(verifyAnnouncementFrame(tampered, fetchedTable).reason, 'signature', 'a tampered frame must still be rejected under the served key');
+
+      // --- no secret material anywhere, and the harness's own seed must not appear -------------
+      assert.ok(!res.text.includes(ORG_SEED_HEX), 'the org SEED must never appear in the key response');
+      diag(tKeys, `served ${body.keys.length} key(s): ${body.keys.map((k) => `key_id=${k.key_id} src_id=${k.src_id} ${k.status}`).join(', ')}; frame key_id=${verified.keyId} verified from the wire`);
+
+      // --- writes are refused with the closed error set (§4) ----------------------------------
+      const post = await ctx.post('/org/v1/keys', { body: {} });
+      assert.equal(post.status, 405, `POST /org/v1/keys must be 405, got ${post.status} ${post.text.slice(0, 200)}`);
+      assert.equal(post.json?.error, 'method_not_allowed', '§4: wrong method on a real path is 405 method_not_allowed');
+      assert.match(String(post.headers.get('allow') ?? ''), /GET/, '§4: a 405 must carry Allow');
+    });
+
+    // =========================================================================================
     // 8. Heat: desk proxy against a stub uplink (the browser never talks to /heatmap itself)
     // =========================================================================================
     await t.test('heat: GET /org/v1/heat proxies the signed uplink snapshot verbatim', async (tHeat) => {
