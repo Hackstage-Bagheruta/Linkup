@@ -33,7 +33,7 @@ const TOL = 1e-6;
  */
 const EXPECTED = {
   nibiru: { name: 'Nibiru', minLon: 28.61, minLat: 43.945, maxLon: 28.665, maxLat: 43.985 },
-  halo: { name: 'Sala Halo', minLon: 26.062339, minLat: 44.47052, maxLon: 26.075661, maxLat: 44.47988 },
+  halo: { name: 'Sala Halo', minLon: 26.056182, minLat: 44.472118, maxLon: 26.069504, maxLat: 44.481478 },
   beach_please: {
     name: 'Beach Please',
     minLon: 28.645732,
@@ -256,9 +256,9 @@ test('the E6 wire grid and the venues.json degree grid are the same grid', () =>
 });
 
 test('a Sala Halo fix is inside the festival bounds and a Nibiru fix is too (task 850023c5)', () => {
-  // Sala Halo centre from venues.json: [lon, lat] = [26.069, 44.4752].
-  const haloLatE6 = toMicroE6(44.4752);
-  const haloLonE6 = toMicroE6(26.069);
+  // Sala Halo centre from venues.json: [lon, lat] = [26.062843, 44.476798] (HALO Events Center, Romexpo).
+  const haloLatE6 = toMicroE6(44.476798);
+  const haloLonE6 = toMicroE6(26.062843);
   assert.deepEqual(venueIdsInside(haloLatE6, haloLonE6), ['halo']);
   assert.equal(inVenueBounds(haloLatE6, haloLonE6, 'halo'), true);
   assert.equal(inVenueBounds(haloLatE6, haloLonE6, 'nibiru'), false);
@@ -276,8 +276,8 @@ test('a Sala Halo fix is inside the festival bounds and a Nibiru fix is too (tas
 });
 
 test('pinning one venue keeps the original Nibiru-only answer', () => {
-  const haloLatE6 = toMicroE6(44.4752);
-  const haloLonE6 = toMicroE6(26.069);
+  const haloLatE6 = toMicroE6(44.476798);
+  const haloLonE6 = toMicroE6(26.062843);
   assert.equal(inBounds(haloLatE6, haloLonE6, REPORT_CONSTANTS.bbox), false);
   assert.equal(inBounds(toMicroE6(43.96585), toMicroE6(28.64305), REPORT_CONSTANTS.bbox), true);
 });
