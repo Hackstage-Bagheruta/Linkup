@@ -33,6 +33,10 @@ import {
   smoothFixes,
   pickRangeM,
   plotR6,
+  RADAR_PLOT_LOG,
+  meterBucket,
+  rssiBucket,
+  radarPlotLogDetail,
 } from './radar.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -551,6 +555,16 @@ const doc = {
   gps_precision,
 };
 
+// LOC-FAR LOG-v1 radar_plot buckets (inclusive upper bounds for metres, strict lower bounds for RSSI).
+const log_buckets = {
+  meters: [-1, 0, 2, 2.01, 5, 9.99, 10, 20, 50, 64.03, 100, 180, 250, 250.5, 1000, null].map((m) => ({ m, bucket: meterBucket(m) })),
+  rssi: [-40, -55, -54.9, -59, -65, -64.9, -70, -75, -75.1, -90, null].map((dbm) => ({ dbm, bucket: rssiBucket(dbm) })),
+  plots: r6plot.filter((c) => c.expected.kind === 'point' && c.input.rssiDbm !== undefined).map((c) => ({
+    id: c.id,
+    detail: radarPlotLogDetail(c.expected, c.input.rssiAgeSec <= RADAR6.closeRssiMaxAgeSec ? c.input.rssiDbm : null),
+  })),
+};
+
 const doc6 = {
   spec: 'RADAR-6 r6 (human lead 2026-12-13): a GPS friend is always a POINT + halo; no-GPS friends go to the list',
   generator: 'node core/radar/gen_radar3.mjs',
@@ -560,6 +574,8 @@ const doc6 = {
   range,
   plot: r6plot,
   find_cadence,
+  log_constants: RADAR_PLOT_LOG,
+  log_buckets,
 };
 
 function emit(outPath, obj, label, round) {

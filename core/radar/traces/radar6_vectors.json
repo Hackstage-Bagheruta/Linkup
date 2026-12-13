@@ -2892,5 +2892,234 @@
         "intervalSec": 2
       }
     }
-  ]
+  ],
+  "log_constants": {
+    "meterBounds": [
+      2,
+      5,
+      10,
+      20,
+      50,
+      100,
+      250
+    ],
+    "meterLabels": [
+      "le2",
+      "le5",
+      "le10",
+      "le20",
+      "le50",
+      "le100",
+      "le250",
+      "gt250"
+    ],
+    "rssiBounds": [
+      -55,
+      -65,
+      -75
+    ],
+    "rssiLabels": [
+      "gt55",
+      "gt65",
+      "gt75",
+      "le75"
+    ],
+    "minIntervalSec": 30
+  },
+  "log_buckets": {
+    "meters": [
+      {
+        "m": -1,
+        "bucket": "none"
+      },
+      {
+        "m": 0,
+        "bucket": "le2"
+      },
+      {
+        "m": 2,
+        "bucket": "le2"
+      },
+      {
+        "m": 2.01,
+        "bucket": "le5"
+      },
+      {
+        "m": 5,
+        "bucket": "le5"
+      },
+      {
+        "m": 9.99,
+        "bucket": "le10"
+      },
+      {
+        "m": 10,
+        "bucket": "le10"
+      },
+      {
+        "m": 20,
+        "bucket": "le20"
+      },
+      {
+        "m": 50,
+        "bucket": "le50"
+      },
+      {
+        "m": 64.03,
+        "bucket": "le100"
+      },
+      {
+        "m": 100,
+        "bucket": "le100"
+      },
+      {
+        "m": 180,
+        "bucket": "le250"
+      },
+      {
+        "m": 250,
+        "bucket": "le250"
+      },
+      {
+        "m": 250.5,
+        "bucket": "gt250"
+      },
+      {
+        "m": 1000,
+        "bucket": "gt250"
+      },
+      {
+        "m": null,
+        "bucket": "none"
+      }
+    ],
+    "rssi": [
+      {
+        "dbm": -40,
+        "bucket": "gt55"
+      },
+      {
+        "dbm": -55,
+        "bucket": "gt65"
+      },
+      {
+        "dbm": -54.9,
+        "bucket": "gt55"
+      },
+      {
+        "dbm": -59,
+        "bucket": "gt65"
+      },
+      {
+        "dbm": -65,
+        "bucket": "gt75"
+      },
+      {
+        "dbm": -64.9,
+        "bucket": "gt65"
+      },
+      {
+        "dbm": -70,
+        "bucket": "gt75"
+      },
+      {
+        "dbm": -75,
+        "bucket": "le75"
+      },
+      {
+        "dbm": -75.1,
+        "bucket": "le75"
+      },
+      {
+        "dbm": -90,
+        "bucket": "le75"
+      },
+      {
+        "dbm": null,
+        "bucket": "none"
+      }
+    ],
+    "plots": [
+      {
+        "id": "indoor_poor_gps_close_rssi",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt55",
+          "label": "close",
+          "rssi_override": true
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_unknown_distance",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt55",
+          "label": "close",
+          "rssi_override": true
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_boundary_minus65_no_override",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt75",
+          "label": "exact",
+          "rssi_override": false
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_just_over_minus65_override",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt65",
+          "label": "close",
+          "rssi_override": true
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_stale_11s_no_override",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "none",
+          "label": "exact",
+          "rssi_override": false
+        }
+      },
+      {
+        "id": "indoor_poor_gps_rssi_age_10s_override",
+        "detail": {
+          "halo_b": "le100",
+          "gps_dist_b": "le250",
+          "rssi_b": "gt55",
+          "label": "close",
+          "rssi_override": true
+        }
+      },
+      {
+        "id": "near_gps_strong_rssi_keeps_gps",
+        "detail": {
+          "halo_b": "le5",
+          "gps_dist_b": "le10",
+          "rssi_b": "gt55",
+          "label": "approx",
+          "rssi_override": false
+        }
+      },
+      {
+        "id": "weak_rssi_far_gps_keeps_gps",
+        "detail": {
+          "halo_b": "le20",
+          "gps_dist_b": "le250",
+          "rssi_b": "le75",
+          "label": "exact",
+          "rssi_override": false
+        }
+      }
+    ]
+  }
 }

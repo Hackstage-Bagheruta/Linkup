@@ -5,6 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   RADAR6,
+  meterBucket,
+  rssiBucket,
+  radarPlotLogDetail,
   smoothFixes,
   pickRangeM,
   plotR6,
@@ -192,5 +195,19 @@ test('LOC-FAR: strong fresh RSSI overrides a far indoor GPS distance ("close by"
   assert.equal(run('stale_fix_far').kind, 'list');
   for (const c of V.plot) {
     if (c.expected.kind === 'point') assert.equal(run(c.id).rssiOverride, c.expected.rssiOverride, c.id);
+  }
+});
+
+test('LOC-FAR: LOG-v1 radar_plot buckets (no coordinates)', () => {
+  for (const c of V.log_buckets.meters) assert.equal(meterBucket(c.m ?? NaN), c.bucket, String(c.m));
+  for (const c of V.log_buckets.rssi) assert.equal(rssiBucket(c.dbm ?? NaN), c.bucket, String(c.dbm));
+  const byId = Object.fromEntries(V.plot.map((c) => [c.id, c]));
+  assert.ok(V.log_buckets.plots.length >= 6);
+  for (const c of V.log_buckets.plots) {
+    const input = byId[c.id].input;
+    const fresh = input.rssiAgeSec <= RADAR6.closeRssiMaxAgeSec ? input.rssiDbm : null;
+    const d = radarPlotLogDetail(plotR6(input), fresh);
+    assert.deepEqual(d, c.detail, c.id);
+    assert.ok(!JSON.stringify(d).match(/lat|lon|\d{2}\.\d{3}/), 'no coordinates');
   }
 });

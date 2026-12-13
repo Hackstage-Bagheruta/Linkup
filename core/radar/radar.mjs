@@ -494,6 +494,47 @@ function r6Label(distance, halo) {
 }
 
 /**
+ * LOC-FAR (6db53ab1) LOG-v1 `radar_plot` buckets: field proof without coordinates. Upper bounds are
+ * inclusive (`<=`); a value above the last bound is the last label. Not finite / null → 'none'.
+ */
+export const RADAR_PLOT_LOG = Object.freeze({
+  /** halo / GPS distance (m) */
+  meterBounds: [2, 5, 10, 20, 50, 100, 250],
+  meterLabels: ['le2', 'le5', 'le10', 'le20', 'le50', 'le100', 'le250', 'gt250'],
+  /** Kalman RSSI (dBm), lower bounds strict (`>`): strongest first */
+  rssiBounds: [-55, -65, -75],
+  rssiLabels: ['gt55', 'gt65', 'gt75', 'le75'],
+  /** at most one record per friend per this many seconds, unless the bucket tuple changes */
+  minIntervalSec: 30,
+});
+
+export function meterBucket(m) {
+  if (!Number.isFinite(m) || m < 0) return 'none';
+  const i = RADAR_PLOT_LOG.meterBounds.findIndex((b) => m <= b);
+  return RADAR_PLOT_LOG.meterLabels[i < 0 ? RADAR_PLOT_LOG.meterLabels.length - 1 : i];
+}
+
+export function rssiBucket(dbm) {
+  if (!Number.isFinite(dbm)) return 'none';
+  const i = RADAR_PLOT_LOG.rssiBounds.findIndex((b) => dbm > b);
+  return RADAR_PLOT_LOG.rssiLabels[i < 0 ? RADAR_PLOT_LOG.rssiLabels.length - 1 : i];
+}
+
+/**
+ * LOG-v1 `radar_plot` detail for one r6 point (never coordinates): halo, GPS distance and RSSI buckets,
+ * the label kind shown and whether the RSSI override fired. `rssiDbm` is passed only when fresh (≤ 10 s).
+ */
+export function radarPlotLogDetail(plot, rssiDbm) {
+  return {
+    halo_b: meterBucket(plot.haloM),
+    gps_dist_b: meterBucket(plot.trueDistanceM),
+    rssi_b: rssiBucket(rssiDbm),
+    label: plot.labelKind,
+    rssi_override: plot.rssiOverride === true,
+  };
+}
+
+/**
  * LOC-FAR (6db53ab1): true when a fresh, strong BLE RSSI must override a far GPS distance:
  * rssiDbm > -65 (strict), 0 <= rssiAgeSec <= 10 and the GPS distance > 10 m.
  */
