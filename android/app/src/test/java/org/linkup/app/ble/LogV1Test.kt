@@ -133,7 +133,7 @@ class LogV1Test {
                 hadIdentifiedLink = false,
                 msSinceReq = 1_240L,
             )
-
+            logger.radarPlot(idA, mapOf("halo_b" to "le100", "rssi_override" to true))
 
             val lines = store.readAllLines()
             assertEquals("Expected all canonical + addendum events", LogV1Event.entries.size, lines.size)
@@ -189,6 +189,11 @@ class LogV1Test {
                     "hll_estimate" -> {
                         assertEquals("Main Stage", detail.getString("stage"))
                         assertEquals(42, detail.getInt("est"))
+                    }
+                    "radar_plot" -> {
+                        assertEquals("le100", detail.getString("halo_b"))
+                        assertTrue(detail.getBoolean("rssi_override"))
+                        assertEquals(idA.toHex(), obj.getString("peer"))
                     }
                     "relay_stats" -> {
                         assertEquals("baseline", detail.getString("policy"))
