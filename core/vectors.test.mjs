@@ -40,10 +40,13 @@ test('discovery finds every core/*/gen_*.mjs, including the two CI never listed'
   const onDisk = generatorsOnDisk(REPO);
   const discovered = discoverGenerators(REPO).map((p) => p.split(path.sep).join('/'));
   assert.deepEqual(discovered, onDisk, 'the guard must cover exactly the generators on disk');
-  assert.ok(discovered.length >= 13, `expected at least 13 generators, found ${discovered.length}`);
+  assert.ok(discovered.length >= 14, `expected at least 14 generators, found ${discovered.length}`);
   // The two that the hand-written CI step list silently skipped until this branch.
   assert.ok(discovered.includes('core/radar/gen_rssi_est.mjs'), 'gen_rssi_est.mjs must be covered');
   assert.ok(discovered.includes('core/signal/gen_parity.mjs'), 'gen_parity.mjs must be covered');
+  // 2722e9a4: indoor_fix_vectors.json was the one vectors file with no generator, so this guard could not
+  // see it at all and the file could only be hand-edited. Named here so dropping its generator is loud.
+  assert.ok(discovered.includes('core/radar/gen_indoor_fix.mjs'), 'gen_indoor_fix.mjs must be covered');
 });
 
 test('every generator reproduces its committed vectors right now', () => {
